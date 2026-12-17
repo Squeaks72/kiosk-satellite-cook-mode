@@ -40,6 +40,7 @@ final class RecipeScreen implements Screen {
     private final TextView ingredientsTitle;
     private final IngredientList ingredients;
     private final TextView start;
+    private final ShopButton shop;
     private final View read;
     private final TextView openInApp;
     private String shownImage;
@@ -87,6 +88,7 @@ final class RecipeScreen implements Screen {
         status = parts.text("", 16, 400, "onSurfaceVariant", 0);
         ingredientsTitle = parts.text(strings.ingredients, 18, 700, "onSurface", 1);
         ingredients = new IngredientList(parts, actions, "surface");
+        shop = new ShopButton(parts, actions, strings);
         start = parts.pill(strings.startCooking, true, actions::startCooking);
         start.setMinHeight(parts.px(64));
 
@@ -106,6 +108,7 @@ final class RecipeScreen implements Screen {
         summary.addView(times, parts.wide(8));
         list.addView(ingredientsTitle, parts.wide(wide ? 4 : 16));
         list.addView(status, parts.wide(8));
+        list.addView(shop.view(), parts.wide(8));
         list.addView(ingredients.view(), parts.wide(6));
 
         if (wide) {
@@ -151,6 +154,7 @@ final class RecipeScreen implements Screen {
         start.setVisibility(steps ? View.VISIBLE : View.GONE);
         start.setText(model.resumeAt > 0 ? String.format(strings.continueAt, model.resumeAt) : strings.startCooking);
         ingredientsTitle.setVisibility(ready && !model.ingredients.isEmpty() ? View.VISIBLE : View.GONE);
+        shop.show(model);
         if (!ready) {
             status.setText(model.recipeLoading ? strings.loading : "");
             status.setVisibility(model.recipeLoading ? View.VISIBLE : View.GONE);

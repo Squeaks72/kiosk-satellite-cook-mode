@@ -43,6 +43,8 @@ final class Settings {
     final String kioskNode;
     final boolean autoRead;
     final MarkCooked markCooked;
+    /** Mealie's shopping list the recipe page adds to, by name, or empty for the one named like groceries. */
+    final String shoppingList;
     final boolean keepAwake;
     final int awakeMinutes;
     final Tone tone;
@@ -98,6 +100,7 @@ final class Settings {
             case "Never": markCooked = MarkCooked.NEVER; break;
             default: markCooked = MarkCooked.ASK;
         }
+        shoppingList = text(values.get("shoppingList"));
         keepAwake = !Boolean.FALSE.equals(values.get("keepAwake"));
         awakeMinutes = clamp(number(values.get("awakeMinutes"), 90), 15, 240);
         switch (text(values.get("alarmTone"))) {

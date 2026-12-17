@@ -24,6 +24,8 @@ interface Ui extends Awake.Scheduler {
         void toggle(Recipe.Ingredient ingredient);
         void startCooking();
         void openInApp();
+        /** Put the open recipe's ingredients on the shopping list, at the servings chosen. Asks first when it is there already. */
+        void addToShoppingList();
         void next();
         void previous();
         void read();

@@ -85,6 +85,7 @@ final class StepScreen implements Screen {
     private final FlowLayout chips;
     private final View panel;
     private final IngredientList ingredients;
+    private final ShopButton shop;
     private final View meter;
     private final LinearLayout meterTrack;
     private final TextView counter;
@@ -226,6 +227,8 @@ final class StepScreen implements Screen {
         LinearLayout inner = parts.column();
         inner.setPadding(parts.px(20), parts.px(12), parts.px(16), parts.px(16));
         inner.addView(parts.text(strings.ingredients, 18, 700, "onSurface", 1), parts.wide());
+        shop = new ShopButton(parts, actions, strings);
+        inner.addView(shop.view(), parts.wide(8));
         inner.addView(ingredients.view(), parts.wide(6));
         ScrollView panelScroll = new ScrollView(parts.context());
         panelScroll.setBackground(parts.round(parts.theme().color("surfaceContainerHigh"), parts.theme().radiusRow()));
@@ -336,6 +339,7 @@ final class StepScreen implements Screen {
         }
         for (StepChip chip : stepChips) chip(chip, model.checked.contains(chip.ingredient));
         if (model.recipe != null) ingredients.show(model);
+        shop.show(model);
     }
 
     private void showStep(Model model) {

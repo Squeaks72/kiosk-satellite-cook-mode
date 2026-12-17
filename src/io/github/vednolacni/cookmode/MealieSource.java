@@ -51,6 +51,8 @@ final class MealieSource implements RecipeSource {
     private static final long STEP_SECONDS_MOST = 24 * 60 * 60;
     /** A meal over several days shows on each, at most this many, so a bad entry cannot flood the plan. */
     private static final int DAYS_MOST = 31;
+    /** A shopping list named like the groceries, in the plugin's languages. */
+    private static final Pattern GROCERIES = Pattern.compile("grocer|shopping|nakup|course", Pattern.CASE_INSENSITIVE);
     /** Mealie's ids are UUIDs. Anything else never reaches a path. */
     private static final Pattern ID = Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     /** A version as Mealie names it, such as v3.31.0. A nightly build says only that. */
@@ -662,6 +664,79 @@ final class MealieSource implements RecipeSource {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("timestamp", now.toString());
         call("PATCH", "/api/recipes/" + segment(slug) + "/last-made", body, true, true);
+    }
+
+    @Override
+    public boolean shops() {
+        return true;
+    }
+
+    /**
+     * Mealie's own way of putting a recipe on a shopping list, the one its recipe page uses: one POST with the recipe's id
+     * and the scale, after which Mealie scales, merges and labels the items itself, skips foods the household marked as
+     * on hand, and links each item to the recipe. What comes back is the whole list, so the items now linked to the
+     * recipe and still to buy are counted there.
+     */
+    @Override
+    public Added addToShoppingList(String recipeId, double scale, String list) throws SourceException {
+        String uuid = id(recipeId);
+        Map<String, Object> chosen = shoppingList(list);
+        String listId = Json.text(chosen.get("id")).trim();
+        if (!ID.matcher(listId).matches()) throw new SourceException(SourceException.Kind.PARSE, "Mealie sent a shopping list without an id.");
+        String name = Json.text(chosen.get("name")).trim();
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("recipeId", uuid);
+        item.put("recipeIncrementQuantity", scale > 0 && !Double.isInfinite(scale) && !Double.isNaN(scale) ? scale : 1.0);
+        String path = "/api/households/shopping/lists/" + listId.toLowerCase(Locale.ROOT) + "/recipe";
+        Object answer;
+        try {
+            answer = call("POST", path, Collections.singletonList(item), true, true);
+        } catch (SourceException refused) {
+            if (refused.kind != SourceException.Kind.READ_ONLY) throw refused;
+            throw new SourceException(SourceException.Kind.READ_ONLY, "Mealie refused to change the shopping list " + name + ". The token's user may not change it.", refused);
+        }
+        int items = 0;
+        for (Object entry : Json.list(Json.object(answer).get("listItems"))) {
+            Map<String, Object> line = Json.object(entry);
+            if (Boolean.TRUE.equals(line.get("checked"))) continue;
+            for (Object reference : Json.list(line.get("recipeReferences"))) {
+                if (uuid.equalsIgnoreCase(Json.text(Json.object(reference).get("recipeId")).trim())) {
+                    items++;
+                    break;
+                }
+            }
+        }
+        return new Added(name.isEmpty() ? list : name, items);
+    }
+
+    /**
+     * The household's list named list, letter case and the kind of apostrophe aside, else the one whose name holds it.
+     * With no name, the first that sounds like groceries, else the first.
+     */
+    private Map<String, Object> shoppingList(String list) throws SourceException {
+        String wanted = listKey(list);
+        List<Map<String, Object>> lists = new ArrayList<>();
+        for (Object entry : Json.list(Json.object(call("GET", "/api/households/shopping/lists?page=1&perPage=-1&orderBy=name&orderDirection=asc", null, true, false)).get("items"))) {
+            Map<String, Object> one = Json.object(entry);
+            if (!Json.text(one.get("id")).trim().isEmpty()) lists.add(one);
+        }
+        if (lists.isEmpty()) throw new SourceException(SourceException.Kind.NO_LIST, "Mealie has no shopping list yet. Create one in Mealie under Shopping Lists.");
+        if (wanted.isEmpty()) {
+            for (Map<String, Object> one : lists) if (GROCERIES.matcher(Json.text(one.get("name"))).find()) return one;
+            return lists.get(0);
+        }
+        for (Map<String, Object> one : lists) if (listKey(Json.text(one.get("name"))).equals(wanted)) return one;
+        for (Map<String, Object> one : lists) if (listKey(Json.text(one.get("name"))).contains(wanted)) return one;
+        StringBuilder names = new StringBuilder();
+        for (Map<String, Object> one : lists) {
+            if (names.length() > 0) names.append(", ");
+            names.append(Json.text(one.get("name")).trim());
+        }
+        throw new SourceException(SourceException.Kind.NO_LIST, "Mealie has no shopping list named " + list.trim() + ". Its lists: " + names + ".");
+    }
+
+    private static String listKey(String name) {
+        return (name == null ? "" : name).trim().replace('\u2019', '\'').replace('\u2018', '\'').toLowerCase(Locale.ROOT);
     }
 
     /** Mealie's pictures are public, so nothing goes with them, and a picture elsewhere gets nothing either. */

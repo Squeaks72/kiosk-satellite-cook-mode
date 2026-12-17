@@ -93,6 +93,16 @@ final class Strings {
     final String startTimer;
     /** The way back from the last page where the first page shows no meal plan. */
     final String backToRecipes;
+    final String addToList;
+    final String addingToList;
+    /** Take the count and the list's name. */
+    final String addedOne;
+    final String addedMany;
+    /** Takes the recipe's name and the list's. */
+    final String addAgainAsk;
+    final String addAgain;
+    final String problemListReadOnly;
+    final String problemNoList;
     private final DateTimeFormatter longDate;
     private final DateTimeFormatter shortDate;
     /** The meal slots of Norish and Mealie in this language, by the name the app sends. Empty where they stay as they come. */
@@ -124,6 +134,8 @@ final class Strings {
         "{app} shares only this week and this month of the meal plan.",
         "{app} refused the API {key}. If it has worked before, wait up to an hour: Norish 0.25 refuses a good {key} after 500 requests with no hour's pause. Otherwise create a new one under Settings > User > API keys.",
         "Delete", "Fewer servings", "More servings", "Start timer %s", "Back to the recipes",
+        "Add to shopping list", "Adding to the shopping list…", "Added %1$d ingredient to %2$s", "Added %1$d ingredients to %2$s",
+        "%s is already on %s. Add its ingredients again?", "Add again", "{app} does not let the token's user change this shopping list.", "{app} has no shopping list by the name set in the plugin settings.",
         "Breakfast", "Lunch", "Dinner", "Snack", "Side", "Drink", "Dessert",
     };
 
@@ -148,6 +160,8 @@ final class Strings {
         "{app} deli le jedilnik tega tedna in tega meseca.",
         "{app} je zavrnil API {key}. Če je prej deloval, počakaj do eno uro: Norish 0.25 zavrne tudi dober {key}, ki je poslal 500 zahtev brez urnega premora. Sicer ustvari novega v Norishu pod Settings > User > API keys.",
         "Izbriši", "Manj porcij", "Več porcij", "Zaženi časovnik %s", "Nazaj na recepte",
+        "Dodaj na nakupovalni seznam", "Dodajam na nakupovalni seznam …", "Na seznam %2$s dodana %1$d sestavina", "Na seznam %2$s dodanih sestavin: %1$d",
+        "Recept »%s« je že na seznamu %s. Dodam njegove sestavine še enkrat?", "Dodaj še enkrat", "{app} uporabniku tega žetona ne dovoli spreminjati nakupovalnega seznama.", "{app} nima nakupovalnega seznama z imenom iz nastavitev vtičnika.",
         "Zajtrk", "Kosilo", "Večerja", "Prigrizek", "Priloga", "Pijača", "Sladica",
     };
 
@@ -177,6 +191,8 @@ final class Strings {
         "{app} ne partage que la semaine et le mois en cours du planning des repas.",
         "{app} a refusé {the key}. Si elle a déjà fonctionné, attendez jusqu’à une heure : Norish 0.25 refuse même une bonne clé après 500 requêtes sans pause d’une heure. Sinon, créez-en une nouvelle sous Settings > User > API keys.",
         "Effacer", "Moins de portions", "Plus de portions", "Lancer le minuteur %s", "Retour aux recettes",
+        "Ajouter à la liste de courses", "Ajout à la liste de courses…", "%1$d ingrédient ajouté à %2$s", "%1$d ingrédients ajoutés à %2$s",
+        "%s est déjà sur %s. Ajouter ses ingrédients encore une fois ?", "Ajouter encore", "{app} ne permet pas à l’utilisateur de ce jeton de modifier cette liste de courses.", "{app} n’a pas de liste de courses portant le nom indiqué dans les réglages du plugin.",
         "Petit-déjeuner", "Déjeuner", "Dîner", "Collation", "Accompagnement", "Boisson", "Dessert",
     };
 
@@ -358,6 +374,19 @@ final class Strings {
         moreServings = words[i++];
         startTimer = words[i++];
         backToRecipes = words[i++];
+        addToList = words[i++];
+        addingToList = words[i++];
+        addedOne = words[i++];
+        addedMany = words[i++];
+        addAgainAsk = words[i++];
+        addAgain = words[i++];
+        problemListReadOnly = words[i++];
+        problemNoList = words[i++];
+    }
+
+    /** "Added 9 ingredients to Groceries". Slovenian's says the count after a colon, which fits each of its plural forms. */
+    String added(int count, String list) {
+        return String.format(locale, count == 1 ? addedOne : addedMany, count, list);
     }
 
     /** The Language setting's choice, for the recipe app. Auto follows the device. */

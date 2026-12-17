@@ -119,6 +119,18 @@
       "description": "After the last step, add it to Tandoor's cook log, or make today the recipe's last made day in Mealie, which also reaches the household's Mealie notifiers. Never also keeps opened recipes out of Tandoor's recently viewed list."
     },
     {
+      "key": "shoppingList",
+      "type": "string",
+      "title": "Shopping list",
+      "default": "",
+      "group": "Cooking",
+      "visibleWhen": {
+        "key": "recipeApp",
+        "equals": "Mealie"
+      },
+      "description": "The Mealie shopping list that Add to shopping list on a recipe fills, by its name, such as Groceries. Empty takes the list named like groceries or shopping, else the first. Mealie scales the ingredients to the servings chosen, merges them with what is on the list and skips foods marked as on hand."
+    },
+    {
       "key": "language",
       "type": "select",
       "title": "Language",

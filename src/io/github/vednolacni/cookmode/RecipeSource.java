@@ -19,8 +19,11 @@ interface RecipeSource {
     final class SourceException extends Exception {
         private static final long serialVersionUID = 1L;
 
-        /** LIMIT: the app has had too many requests with this key for now, and the source sends none until it may. */
-        enum Kind { AUTH, READ_ONLY, HOST, NOT_API, NOT_FOUND, PRIVATE, NETWORK, LOCAL_NAME, TLS, SERVER, PARSE, UNSUPPORTED, LIMIT }
+        /**
+         * LIMIT: the app has had too many requests with this key for now, and the source sends none until it may. NO_LIST:
+         * the app has no shopping list by the name asked for.
+         */
+        enum Kind { AUTH, READ_ONLY, HOST, NOT_API, NOT_FOUND, PRIVATE, NETWORK, LOCAL_NAME, TLS, SERVER, PARSE, UNSUPPORTED, LIMIT, NO_LIST }
 
         final Kind kind;
         /**
@@ -140,6 +143,17 @@ interface RecipeSource {
         }
     }
 
+    /** What adding a recipe to a shopping list did: the list's own name, and how many of its open items now come from the recipe. */
+    final class Added {
+        final String list;
+        final int items;
+
+        Added(String list, int items) {
+            this.list = list;
+            this.items = items;
+        }
+    }
+
     /** The source for the app the settings name. steadyMillis is a clock nobody can set that counts while the tablet sleeps. */
     static RecipeSource of(Settings settings, LongSupplier steadyMillis) {
         if (settings.app == Settings.App.NORISH) return new NorishSource(settings.serverUrl, settings.apiToken, new Http(), steadyMillis);
@@ -186,6 +200,20 @@ interface RecipeSource {
 
     /** Tell the app the recipe was cooked. Throws UNSUPPORTED when the app cannot record it. */
     void cooked(String recipeId, double servings) throws SourceException;
+
+    /** Whether the app can put a recipe's ingredients on one of its shopping lists. */
+    default boolean shops() {
+        return false;
+    }
+
+    /**
+     * Put the recipe's ingredients on a shopping list, scaled by scale, the cook's servings over the recipe's own. The
+     * list is the one named list, or the app's grocery list when list is empty. The app merges and labels them itself.
+     * Throws UNSUPPORTED where the app has no shopping list, and NO_LIST when no list has that name.
+     */
+    default Added addToShoppingList(String recipeId, double scale, String list) throws SourceException {
+        throw new SourceException(SourceException.Kind.UNSUPPORTED, "This recipe app has no shopping list Cook Mode can add to.");
+    }
 
     /**
      * Headers an image request needs, such as a key for apps that protect their pictures. Never the token for another

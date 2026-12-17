@@ -87,12 +87,20 @@ final class Model {
     final boolean canLogCooked;
     final boolean logged;
 
+    /** The shopping list button: none where the app has no list, ready, adding, or added, which a tap asks about first. */
+    enum Shop { NONE, READY, ADDING, ADDED }
+    final Shop shop;
+    /** What the shopping list button says. */
+    final String shopText;
+
     Model(Page page, long pageVersion, Strings strings, int textSize, int textMost, String banner, String confirm, String confirmLabel, String date, boolean configured, List<Day> days, boolean planLoading,
           String query, RecipeSource.Order order, List<RecipeSource.Summary> recipes, boolean recipesLoading, boolean recipesMore,
           Recipe recipe, String recipeName, String recipeImage, boolean recipeLoading, double servings, double factor, Set<Recipe.Ingredient> checked,
           List<Recipe.Ingredient> ingredients, int resumeAt, int pageNumber, int pageCount, String stepTitle, List<StepText.Run> runs, StepText.Run ownTimer,
           List<Recipe.Ingredient> stepIngredients, String previousPeek, String nextPeek, String readyAround, boolean canRead, boolean swipes, String fixedNote, boolean canLogCooked, boolean logged,
-          String planNote, List<String> stepPictures, boolean showsPlan) {
+          String planNote, List<String> stepPictures, boolean showsPlan, Shop shop, String shopText) {
+        this.shop = shop;
+        this.shopText = shopText;
         this.page = page;
         this.pageVersion = pageVersion;
         this.strings = strings;

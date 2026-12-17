@@ -173,6 +173,14 @@ public final class CookTest {
         RecipeSource twinSource;
         public RecipeSource twin() { calls.add("twin"); return twinSource; }
         public void cancel() { calls.add("cancel"); }
+        boolean shopping;
+        SourceException shopFail;
+        public boolean shops() { return shopping; }
+        public Added addToShoppingList(String id, double scale, String list) throws SourceException {
+            calls.add("shop " + id + " " + scale + " " + list);
+            if (shopFail != null) throw shopFail;
+            return new Added(list.isEmpty() ? "Shopping" : list, 2);
+        }
     }
 
     static final TestClock clock = new TestClock();
@@ -266,7 +274,83 @@ public final class CookTest {
         clockBehind();
         longRest();
         norish();
+        shoppingList();
         System.out.println("CookTest passed");
+    }
+
+    static List<String> shopCalls() {
+        List<String> shops = new ArrayList<>();
+        for (String call : source.calls) if (call.startsWith("shop ")) shops.add(call);
+        return shops;
+    }
+
+    static void shoppingList() {
+        // An app without a shopping list shows no button.
+        Map<String, Object> values = settings();
+        values.put("shoppingList", "Groceries");
+        fresh(values);
+        net.runAll();
+        cook.execute("openCookMode");
+        cook.openRecipe(new RecipeSource.Summary("7", "Pancakes", "", 30));
+        net.runAll();
+        assert ui.model.shop == Model.Shop.NONE && ui.model.shopText.isEmpty();
+        cook.addToShoppingList();
+        net.runAll();
+        assert shopCalls().isEmpty();
+
+        // One that has one: a double tap adds once, at the servings chosen, to the list the settings name.
+        fresh(values);
+        source.shopping = true;
+        net.runAll();
+        cook.execute("openCookMode");
+        cook.openRecipe(new RecipeSource.Summary("7", "Pancakes", "", 30));
+        net.runAll();
+        assert ui.model.shop == Model.Shop.READY && "Add to shopping list".equals(ui.model.shopText) : ui.model.shopText;
+        cook.changeServings(1);
+        double scale = ui.model.servings / 4;
+        cook.addToShoppingList();
+        assert ui.model.shop == Model.Shop.ADDING && "Adding to the shopping list…".equals(ui.model.shopText);
+        cook.addToShoppingList();
+        net.runAll();
+        assert shopCalls().equals(Collections.singletonList("shop 7 " + scale + " Groceries")) : source.calls;
+        assert ui.model.shop == Model.Shop.ADDED && "Added 2 ingredients to Groceries".equals(ui.model.shopText) : ui.model.shopText;
+        // A tap right after is the same tap. Later, the plugin asks before adding the recipe a second time.
+        cook.addToShoppingList();
+        net.runAll();
+        assert shopCalls().size() == 1 && ui.model.confirm == null;
+        clock.now = clock.now.plusSeconds(6);
+        cook.addToShoppingList();
+        assert "Pancakes is already on Groceries. Add its ingredients again?".equals(ui.model.confirm) && "Add again".equals(ui.model.confirmLabel) : ui.model.confirm;
+        cook.confirm(false);
+        net.runAll();
+        assert shopCalls().size() == 1;
+        cook.addToShoppingList();
+        cook.confirm(true);
+        net.runAll();
+        assert shopCalls().size() == 2 && ui.model.shop == Model.Shop.ADDED;
+        // While cooking the button is there too, in the ingredients beside the step, and still knows.
+        cook.startCooking();
+        assert ui.model.page == Model.Page.STEP && ui.model.shop == Model.Shop.ADDED;
+
+        // A list that is not there, or one the token may not change: the banner says which, and the button can be tried again.
+        fresh(values);
+        source.shopping = true;
+        net.runAll();
+        cook.execute("openCookMode");
+        cook.openRecipe(new RecipeSource.Summary("7", "Pancakes", "", 30));
+        net.runAll();
+        source.shopFail = new RecipeSource.SourceException(RecipeSource.SourceException.Kind.NO_LIST, "Mealie has no shopping list named Groceries. Its lists: Costco.");
+        cook.addToShoppingList();
+        net.runAll();
+        assert ui.model.strings.problemNoList.equals(ui.model.banner) && ui.model.shop == Model.Shop.READY && host.statusError : ui.model.banner;
+        source.shopFail = new RecipeSource.SourceException(RecipeSource.SourceException.Kind.READ_ONLY, "Mealie refused to change the shopping list Groceries.");
+        cook.addToShoppingList();
+        net.runAll();
+        assert ui.model.strings.problemListReadOnly.equals(ui.model.banner) && ui.model.shop == Model.Shop.READY : ui.model.banner;
+        source.shopFail = null;
+        cook.addToShoppingList();
+        net.runAll();
+        assert ui.model.banner == null && ui.model.shop == Model.Shop.ADDED && shopCalls().size() == 3;
     }
 
     static void norish() {

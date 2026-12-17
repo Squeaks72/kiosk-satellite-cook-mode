@@ -46,6 +46,10 @@ public final class MealieTest {
     static final String POTICA = "7a6b5c4d-3e2f-4a1b-9c8d-0e1f2a3b4c5d";
     static final String REZINE = "8b7c6d5e-4f3a-4b2c-8d1e-0f9a8b7c6d5e";
     static final String TEZKA = "9c8d7e6f-5a4b-4c3d-9e2f-1a0b9c8d7e6f";
+    static final String GROCERIES = "6e5f4a3b-2c1d-4e0f-9a8b-7c6d5e4f3a2b";
+    static final String COSTCO = "0f1e2d3c-4b5a-4697-8a8b-9c0d1e2f3a4b";
+    /** What each shopping list was sent, by flavor and list. */
+    static final Map<String, List<Object>> shopped = new HashMap<>();
     static final String MISSING = "4c3d2e1f-0a9b-4c8d-9e7f-6a5b4c3d2e1f";
     /** A Wednesday. */
     static final LocalDate TODAY = LocalDate.of(2026, 11, 18);
@@ -84,6 +88,7 @@ public final class MealieTest {
             pictures();
             stepPictures();
             cooked();
+            shopping();
             failures();
         } finally {
             for (HttpServer server : running) server.stop(0);
@@ -475,6 +480,40 @@ public final class MealieTest {
         assert heavy.steps.get(0).text.length() == 64 * 1024 && heavy.steps.get(0).text.startsWith("Mešaj. Mešaj. ");
     }
 
+    static void shopping() throws Exception {
+        // Mealie's own route takes the recipe and the scale, and does the rest: one GET for the lists, one POST.
+        MealieSource mealie = source("v3.31");
+        assert mealie.shops() && !new TandoorSource("http://h", "t", new Http()).shops();
+        requests.clear();
+        RecipeSource.Added added = mealie.addToShoppingList(GOLAZ, 1.5, "tim's grocery list");
+        assert added.items == 3 && "Tim\u2019s Grocery List".equals(added.list) : added.items + " " + added.list;
+        assert requests.equals(Arrays.asList(
+            "v3.31 GET /api/households/shopping/lists?page=1&perPage=-1&orderBy=name&orderDirection=asc token ",
+            "v3.31 POST /api/households/shopping/lists/" + GROCERIES + "/recipe token [{\"recipeId\":\"" + GOLAZ + "\",\"recipeIncrementQuantity\":1.5}]")) : requests;
+        // A part of the name finds it too; no name takes the one named like groceries, and a scale that is none is 1.
+        assert "Costco".equals(mealie.addToShoppingList(RICET, 1, " costco ").list);
+        assert "Tim\u2019s Grocery List".equals(mealie.addToShoppingList(GOLAZ, Double.NaN, "").list);
+        assert last().endsWith("[{\"recipeId\":\"" + GOLAZ + "\",\"recipeIncrementQuantity\":1}]") : last();
+        assert "Tim\u2019s Grocery List".equals(mealie.addToShoppingList(GOLAZ, 2, "Grocery").list);
+        // Without one named like groceries, the first list.
+        assert "Costco".equals(source("v3.0").addToShoppingList(GOLAZ, 1, "").list);
+
+        // No such list: nothing is sent, and the message names the lists there are.
+        int before = shopped.getOrDefault("v3.31 " + GROCERIES, Collections.emptyList()).size();
+        RecipeSource.SourceException none = failure(() -> source("v3.31").addToShoppingList(GOLAZ, 1, "Hofer"));
+        assert none.kind == RecipeSource.SourceException.Kind.NO_LIST && none.getMessage().equals("Mealie has no shopping list named Hofer. Its lists: Costco, Tim\u2019s Grocery List.")
+            : none.getMessage();
+        assert shopped.get("v3.31 " + GROCERIES).size() == before;
+        // A user who may not change the list, a recipe that is gone, and an id that is none.
+        RecipeSource.SourceException refused = failure(() -> source("readonly").addToShoppingList(GOLAZ, 1, "Costco"));
+        assert refused.kind == RecipeSource.SourceException.Kind.READ_ONLY && refused.getMessage().startsWith("Mealie refused to change the shopping list Costco.") : refused.getMessage();
+        assert kind(() -> source("v3.31").addToShoppingList(MISSING, 1, "")) == RecipeSource.SourceException.Kind.NOT_FOUND;
+        int count = requests.size();
+        assert kind(() -> source("v3.31").addToShoppingList("../users/self", 1, "")) == RecipeSource.SourceException.Kind.NOT_FOUND && requests.size() == count;
+        // Tandoor and Norish keep no list here.
+        assert kind(() -> new TandoorSource("http://h", "t", new Http()).addToShoppingList("7", 1, "")) == RecipeSource.SourceException.Kind.UNSUPPORTED;
+    }
+
     static void cooked() throws Exception {
         // Last made only moves on: the household's day is older, so today goes. The slug is read by the id each time,
         // since a rename changes it, and the write goes with the method itself.
@@ -697,6 +736,56 @@ public final class MealieTest {
             String slug = path.split("/")[3];
             made.put(flavor + " " + slug, (String) timestamp);
             send(exchange, 200, Json.write(recipe(flavor, slug, v331, v2)));
+            return;
+        }
+        if ("GET".equals(method) && path.equals("/api/households/shopping/lists")) {
+            if (!"-1".equals(params.get("perPage"))) wrong.add("Shopping lists in pages");
+            List<Object> lists = new ArrayList<>();
+            lists.add(map("id", COSTCO, "name", "Costco", "householdId", "h"));
+            // Typed in Mealie with a curly apostrophe, which a setting typed on a tablet seldom has.
+            if (!flavor.equals("v3.0")) lists.add(map("id", GROCERIES, "name", "Tim\u2019s Grocery List", "householdId", "h"));
+            send(exchange, 200, Json.write(map("page", 1, "perPage", -1, "total", lists.size(), "totalPages", 1, "items", lists)));
+            return;
+        }
+        if (path.matches("/api/households/shopping/lists/[0-9a-f-]{36}/recipe")) {
+            String list = path.split("/")[5];
+            if (!"POST".equals(method)) {
+                send(exchange, 405, "{\"detail\":\"Method Not Allowed\"}");
+                return;
+            }
+            if (flavor.equals("readonly")) {
+                send(exchange, 403, "{\"detail\":{\"message\":\"Permission denied\",\"error\":true,\"exception\":null}}");
+                return;
+            }
+            if (!list.equals(GROCERIES) && !list.equals(COSTCO)) {
+                send(exchange, 404, "{\"detail\":{\"message\":\"No Entry Found\",\"error\":true,\"exception\":null}}");
+                return;
+            }
+            List<Object> items = Json.list(Json.parse(body));
+            for (Object item : items) {
+                Map<String, Object> one = Json.object(item);
+                if (!(one.get("recipeIncrementQuantity") instanceof Number) || !(one.get("recipeId") instanceof String)) wrong.add("A recipe to a list without its scale or id " + body);
+                if (one.containsKey("recipeIngredients")) wrong.add("Ingredients of the plugin's own to a list " + body);
+            }
+            if (items.size() != 1) wrong.add("Not one recipe to a list " + body);
+            shopped.computeIfAbsent(flavor + " " + list, key -> new ArrayList<>()).addAll(items);
+            String recipe = Json.text(Json.object(items.get(0)).get("recipeId"));
+            if (!recipe.equals(GOLAZ) && !recipe.equals(RICET)) {
+                send(exchange, 404, "{\"detail\":{\"message\":\"No Entry Found\",\"error\":true,\"exception\":null}}");
+                return;
+            }
+            // Mealie answers with the whole list: three open items from this recipe, one bought already, one of another recipe.
+            List<Object> lines = new ArrayList<>();
+            for (String food : new String[] {"beef", "onion", "paprika"}) {
+                lines.add(map("id", UUID.randomUUID().toString(), "display", food, "checked", false, "recipeReferences",
+                    Collections.singletonList(map("recipeId", recipe, "recipeQuantity", 1, "recipeScale", 1))));
+            }
+            lines.add(map("id", UUID.randomUUID().toString(), "display", "salt", "checked", true, "recipeReferences",
+                Collections.singletonList(map("recipeId", recipe, "recipeQuantity", 1))));
+            lines.add(map("id", UUID.randomUUID().toString(), "display", "milk", "checked", false, "recipeReferences",
+                Collections.singletonList(map("recipeId", JUHA, "recipeQuantity", 1))));
+            lines.add(map("id", UUID.randomUUID().toString(), "display", "rinse aid", "checked", false, "recipeReferences", Collections.emptyList()));
+            send(exchange, 200, Json.write(map("id", list, "name", list.equals(GROCERIES) ? "Tim\u2019s Grocery List" : "Costco", "listItems", lines)));
             return;
         }
         if ("GET".equals(method) && path.equals("/api/households/mealplans")) {

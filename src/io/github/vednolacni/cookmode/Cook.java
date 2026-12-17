@@ -10,6 +10,7 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -70,7 +71,10 @@ final class Cook implements Ui.Actions {
     private static final Map<String, Object> NONE = Collections.emptyMap();
 
     /** What raised the banner, which is what may clear it. */
-    private enum Trouble { PLAN, LIST, RECIPE, LOG, TIMERS }
+    private enum Trouble { PLAN, LIST, RECIPE, LOG, TIMERS, SHOP }
+
+    /** A second tap on the shopping list button this soon after the first went through is the same tap, as a wet finger gives. */
+    static final long SHOP_AGAIN_MS = 5_000L;
 
     /** A session set aside while the recipe replacing it loads. If that recipe does not come, this one comes back. */
     private static final class Stash {
@@ -178,6 +182,11 @@ final class Cook implements Ui.Actions {
     private boolean logging;
     /** The last try to record the meal failed, so it is offered again whatever the setting. */
     private boolean logFailed;
+    /** The recipe whose ingredients are on their way to the shopping list, or null. One at a time. */
+    private String shopping;
+    /** The recipes put on the shopping list since the plugin started, by id, with what the button then says and the list's name. */
+    private final Map<String, String[]> shopped = new HashMap<>();
+    private long shoppedAt;
     /** A KS page was opened from here. KS does not say when it closes, so the hold on it ends with the idle limit. */
     private boolean linkOpen;
 
@@ -677,6 +686,14 @@ final class Cook implements Ui.Actions {
         statusOwner = from;
         if ((from == Trouble.PLAN || from == Trouble.LIST) && page != Model.Page.HOME) return;
         bannerOwner = from;
+        if (from == Trouble.SHOP && problem.kind == RecipeSource.SourceException.Kind.READ_ONLY) {
+            banner = strings.problemListReadOnly;
+            return;
+        }
+        if (from == Trouble.SHOP && problem.kind == RecipeSource.SourceException.Kind.NO_LIST) {
+            banner = strings.problemNoList;
+            return;
+        }
         switch (problem.kind) {
             case AUTH: banner = problem.passing ? strings.problemAuthPassing : strings.problemAuth; break;
             case HOST: banner = strings.problemHost; break;
@@ -1147,6 +1164,54 @@ final class Cook implements Ui.Actions {
         updateDock();
         host.executeCommand("showLinkPage", Collections.<String, Object>singletonMap("url", address), (ok, data, error) -> {
             if (!ok) status("Could not open " + address + ": " + error, true);
+        });
+    }
+
+    @Override public synchronized void addToShoppingList() {
+        if (host == null || source == null || recipe == null || !source.shops() || shopping != null) return;
+        String[] done = shopped.get(recipe.id);
+        if (done == null) {
+            shopNow();
+            return;
+        }
+        if (clock.millis() - shoppedAt < SHOP_AGAIN_MS) return;
+        ask(String.format(strings.addAgainAsk, recipe.name, done[1]), strings.addAgain, this::shopNow);
+    }
+
+    /** Mealie merges what it adds with what the list holds, at the servings chosen now. Under the lock. */
+    private void shopNow() {
+        final RecipeSource current = source;
+        if (host == null || current == null || recipe == null || shopping != null) return;
+        final String id = recipe.id;
+        final double scale = recipe.factor(servings);
+        final String list = settings.shoppingList;
+        shopping = id;
+        changed();
+        background(() -> {
+            RecipeSource.Added added = null;
+            RecipeSource.SourceException problem = null;
+            try {
+                added = current.addToShoppingList(id, scale, list);
+            } catch (RecipeSource.SourceException failed) {
+                problem = failed;
+            } catch (RuntimeException | Error bug) {
+                problem = unexpected(bug);
+            }
+            synchronized (this) {
+                if (host == null) return;
+                if (id.equals(shopping)) shopping = null;
+                if (problem == null) {
+                    String said = strings.added(added.items, added.list);
+                    shopped.put(id, new String[] {said, added.list});
+                    shoppedAt = clock.millis();
+                    cleared(Trouble.SHOP);
+                } else if (recipe != null && id.equals(recipe.id)) {
+                    failed(problem, Trouble.SHOP);
+                } else {
+                    status(problem.getMessage(), true);
+                }
+                changed();
+            }
         });
     }
 
@@ -1915,12 +1980,27 @@ final class Cook implements Ui.Actions {
         int resumeAt = cooking ? pageIndex + 1 : resume != null ? Math.max(0, resume.page) + 1 : 0;
         // The plan and the list are for the first page. Trouble with them has no place over a recipe that is here.
         boolean homeOnly = bannerOwner == Trouble.PLAN || bannerOwner == Trouble.LIST;
+        Model.Shop shop = Model.Shop.NONE;
+        String shopText = "";
+        if (recipe != null && source != null && source.shops() && !recipe.ingredients().isEmpty()) {
+            String[] done = shopped.get(recipe.id);
+            if (recipe.id.equals(shopping)) {
+                shop = Model.Shop.ADDING;
+                shopText = strings.addingToList;
+            } else if (done != null) {
+                shop = Model.Shop.ADDED;
+                shopText = done[0];
+            } else {
+                shop = Model.Shop.READY;
+                shopText = strings.addToList;
+            }
+        }
         return new Model(page, version, strings, settings.textSize, settings.textMost, homeOnly && page != Model.Page.HOME ? null : banner, confirmText, confirmLabel, strings.date(today), settings.configured(), days, planLoading,
             query, order, Collections.unmodifiableList(new ArrayList<>(recipes)), recipesLoading, recipesMore,
             recipe, recipeName, recipeImage, recipeLoading, servings, factor, copyChecked(),
             recipe == null ? Collections.<Recipe.Ingredient>emptyList() : recipe.ingredients(), resumeAt, pageNumber, pages.size(), stepTitle, runs, ownTimer,
             stepIngredients, peek(pageIndex - 1), peek(pageIndex + 1), readyAround, settings.voice != Settings.Voice.OFF, settings.swipeSteps, fixedNote, canLog, logged,
-            cut ? strings.planCut : "", stepPictures, settings.showPlan);
+            cut ? strings.planCut : "", stepPictures, settings.showPlan, shop, shopText);
     }
 
     private Set<Recipe.Ingredient> copyChecked() {
