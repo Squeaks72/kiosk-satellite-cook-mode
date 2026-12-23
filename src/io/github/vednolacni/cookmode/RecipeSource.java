@@ -133,13 +133,24 @@ interface RecipeSource {
     /** One page of a recipe list. */
     final class Page {
         final List<Summary> items;
+        /** Whether the same list goes on in a next page. */
         final boolean more;
         final int total;
+        /** Whether, searched for, more was found than the recipes named by the words, which recipes(..., true) lists. */
+        final boolean rest;
+        /** Whether this page is already of that list, since no name had the words: what comes next is asked for with rest. */
+        final boolean wide;
 
         Page(List<Summary> items, boolean more, int total) {
+            this(items, more, total, false, false);
+        }
+
+        Page(List<Summary> items, boolean more, int total, boolean rest, boolean wide) {
             this.items = Collections.unmodifiableList(new ArrayList<>(items));
             this.more = more;
             this.total = total;
+            this.rest = rest;
+            this.wide = wide;
         }
     }
 
@@ -223,6 +234,14 @@ interface RecipeSource {
      */
     default Page recipes(String query, String cookbook, Order order, int page) throws SourceException {
         return recipes(query, order, page);
+    }
+
+    /**
+     * Like recipes(query, cookbook, order, page), with rest the list of what else was found after the recipes named by
+     * the words searched for. Only an app whose search wanders that far has another list there.
+     */
+    default Page recipes(String query, String cookbook, Order order, int page, boolean rest) throws SourceException {
+        return cookbook == null || cookbook.trim().isEmpty() ? recipes(query, order, page) : recipes(query, cookbook, order, page);
     }
 
     /** The app's cookbooks the list can be narrowed to, in the app's own order. Most apps have none the plugin shows. */

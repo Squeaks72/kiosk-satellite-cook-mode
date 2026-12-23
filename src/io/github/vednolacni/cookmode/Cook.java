@@ -162,6 +162,15 @@ final class Cook implements Ui.Actions {
     private int recipesPage;
     private boolean recipesMore;
     private boolean recipesLoading;
+    /** Whether, searched for, more was found than the recipes named by the words, and the cook has not asked for it yet. */
+    private boolean recipesRest;
+    /** Whether the list goes on with what else was found, the names by the words being shown or there being none. */
+    private boolean searchRest;
+    /**
+     * How many times Search recipes was run since the panel opened. The first page answers each new count: the keys up
+     * for an empty search, and down, with the words in the field, for one with words.
+     */
+    private int keypadAsk;
     private int listGeneration;
     /** The app's cookbooks as last read, all of them, and the key of the one the list is narrowed to, or empty for none. */
     private List<RecipeSource.Cookbook> cookbooks = Collections.emptyList();
@@ -480,10 +489,16 @@ final class Cook implements Ui.Actions {
     }
 
     synchronized void execute(String command) {
+        execute(command, Collections.<String, Object>emptyMap());
+    }
+
+    /** A command, with what came with it: Search recipes takes the words to search for, from KS's runPluginCommand args. */
+    synchronized void execute(String command, Map<String, Object> arguments) {
         if (host == null) return;
         lastTouch = clock.millis();
         switch (command) {
             case "openCookMode": open(); break;
+            case "searchRecipes": searchRecipes(words(arguments)); break;
             case "closeCookMode": close(); break;
             case "toggleCookMode": if (firstTime(command)) toggleView(); break;
             case "cookToday": if (firstTime(command)) cookToday(); break;
@@ -567,6 +582,39 @@ final class Cook implements Ui.Actions {
     }
 
     /** Under a screensaver the view cannot be seen, so toggling shows it rather than closing what nobody sees. */
+    /**
+     * The recipes with the search keys up, as a gesture, the drawer or Home Assistant asks, or, given words, what they
+     * find, with the keys down so the results have the page. A recipe being cooked keeps its place.
+     */
+    private void searchRecipes(String words) {
+        open();
+        page = Model.Page.HOME;
+        clearBanner();
+        // A new search either way: empty, with the keys, or the words, with the list.
+        keypadAsk++;
+        if (!words.equals(query)) {
+            query = words;
+            loadRecipes(1);
+        }
+        updateAwake();
+        changed();
+    }
+
+    /** The words a command brings: KS's args, a list of strings, joined, or else a text by any name. At most 60 letters, as typed. */
+    static String words(Map<String, Object> arguments) {
+        StringBuilder words = new StringBuilder();
+        Object args = arguments == null ? null : arguments.get("args");
+        if (args instanceof List) {
+            for (Object one : (List<?>) args) if (one instanceof String) words.append(' ').append(((String) one).trim());
+        } else if (args instanceof String) {
+            words.append((String) args);
+        } else if (arguments != null) {
+            for (Object one : arguments.values()) if (one instanceof String && words.length() == 0) words.append((String) one);
+        }
+        String text = words.toString().trim().replaceAll("\\s+", " ");
+        return text.length() > 60 ? text.substring(0, 60).trim() : text;
+    }
+
     private void toggleView() {
         if (shown && !awake.covered()) close();
         else open();
@@ -575,6 +623,7 @@ final class Cook implements Ui.Actions {
     /** The main view went away, by the close button or by back. The session stays until End cooking, or the meal is ready. */
     private void closed() {
         shown = false;
+        keypadAsk = 0;
         chooseOn = null;
         quiet();
         if (page == Model.Page.FINISH) {
@@ -666,18 +715,28 @@ final class Cook implements Ui.Actions {
     }
 
     private void loadRecipes(int number) {
+        loadRecipes(number, false);
+    }
+
+    /** keep adds the page to the list there is, as the rest of what was found goes after the recipes named by the words. */
+    private void loadRecipes(int number, boolean keep) {
         final RecipeSource current = source;
         if (current == null) return;
         final int generation = ++listGeneration;
         final String text = query;
         final RecipeSource.Order sort = order;
         final String book = cookbook;
+        if (number == 1 && !keep) {
+            searchRest = false;
+            recipesRest = false;
+        }
+        final boolean rest = searchRest;
         recipesLoading = true;
         background(() -> {
             RecipeSource.Page read = null;
             RecipeSource.SourceException problem = null;
             try {
-                read = book.isEmpty() ? current.recipes(text, sort, number) : current.recipes(text, book, sort, number);
+                read = current.recipes(text, book, sort, number, rest);
             } catch (RecipeSource.SourceException failed) {
                 problem = failed;
             } catch (RuntimeException | Error bug) {
@@ -687,16 +746,29 @@ final class Cook implements Ui.Actions {
                 if (host == null || generation != listGeneration) return;
                 recipesLoading = false;
                 if (read != null) {
-                    if (number == 1) recipes = new ArrayList<>();
+                    if (number == 1 && !keep) recipes = new ArrayList<>();
                     // A list can shift between pages, so a recipe may come twice.
+                    int added = 0;
                     for (RecipeSource.Summary item : read.items) {
                         boolean seen = false;
                         for (RecipeSource.Summary have : recipes) seen |= have.id.equals(item.id);
-                        if (!seen) recipes.add(item);
+                        if (!seen) {
+                            recipes.add(item);
+                            added++;
+                        }
                     }
                     recipesPage = number;
                     recipesMore = read.more;
+                    if (read.wide) searchRest = true;
+                    // Any page of the names can find that there is more than names.
+                    recipesRest = (read.rest || (number > 1 && recipesRest)) && !searchRest;
                     cleared(Trouble.LIST);
+                    // A page that added nothing, such as one of the rest with only the names already shown, is no answer
+                    // to the tap: the next one is.
+                    if ((rest || number > 1) && added == 0 && read.more) {
+                        loadRecipes(number + 1, true);
+                        return;
+                    }
                 } else if (problem != null && problem.kind == RecipeSource.SourceException.Kind.NO_COOKBOOK && book.equals(cookbook)) {
                     // Deleted or renamed in the app since its chips were read: all recipes again, and the chips as they are now.
                     if (!statusError) status(problem.getMessage(), false);
@@ -975,6 +1047,15 @@ final class Cook implements Ui.Actions {
             loadRecipes(recipesPage + 1);
             changed();
         }
+    }
+
+    /** The rest of what was found, after the recipes named by the words searched for. */
+    @Override public synchronized void moreMatches() {
+        if (host == null || !recipesRest || recipesLoading) return;
+        searchRest = true;
+        recipesRest = false;
+        loadRecipes(1, true);
+        changed();
     }
 
     @Override public synchronized void refresh() {
@@ -2125,7 +2206,7 @@ final class Cook implements Ui.Actions {
             }
         }
         return new Model(page, version, strings, settings.textSize, settings.textMost, homeOnly && page != Model.Page.HOME ? null : banner, confirmText, confirmLabel, strings.date(today), settings.configured(), days, planLoading,
-            query, order, Collections.unmodifiableList(new ArrayList<>(recipes)), recipesLoading, recipesMore, shelves(cookbooks, settings.cookbooks), cookbook,
+            query, order, Collections.unmodifiableList(new ArrayList<>(recipes)), recipesLoading, recipesMore, recipesRest, keypadAsk, shelves(cookbooks, settings.cookbooks), cookbook,
             recipe, recipeName, recipeImage, recipeLoading, servings, factor, copyChecked(),
             recipe == null ? Collections.<Recipe.Ingredient>emptyList() : recipe.ingredients(), resumeAt, pageNumber, pages.size(), stepTitle, runs, ownTimer,
             stepIngredients, peek(pageIndex - 1), peek(pageIndex + 1), readyAround, settings.voice != Settings.Voice.OFF, settings.swipeSteps, fixedNote, canLog, logged,

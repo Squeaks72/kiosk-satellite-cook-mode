@@ -74,9 +74,10 @@ enum Language {
             {"Q", "S", "D", "F", "G", "H", "J", "K", "L", "M", "È"},
             {"W", "X", "C", "V", "B", "N", "Ç", "À", "Ê"},
         };
+        // A phone's US letters and nothing else: English needs no accent to find a recipe, and Mealie folds them anyway.
         static final String[][] QWERTY = {
-            {"Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "Š"},
-            {"A", "S", "D", "F", "G", "H", "J", "K", "L", "Č", "Ž"},
+            {"Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"},
+            {"A", "S", "D", "F", "G", "H", "J", "K", "L"},
             {"Z", "X", "C", "V", "B", "N", "M"},
         };
     }

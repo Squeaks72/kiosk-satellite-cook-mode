@@ -67,7 +67,7 @@ public final class LanguageTest {
 
     static void keypad() {
         assert "QWERTZUIOPŠ|ASDFGHJKLČŽ|YXCVBNM".equals(rows(Language.SLOVENIAN)) : rows(Language.SLOVENIAN);
-        assert "QWERTYUIOPŠ|ASDFGHJKLČŽ|ZXCVBNM".equals(rows(Language.ENGLISH)) : rows(Language.ENGLISH);
+        assert "QWERTYUIOP|ASDFGHJKL|ZXCVBNM".equals(rows(Language.ENGLISH)) : rows(Language.ENGLISH);
     }
 
     private static String rows(Language language) {
@@ -90,11 +90,12 @@ public final class LanguageTest {
         assert "2 portions".equals(french.servings(1.995, "")) && "4 parts".equals(french.servings(4, "parts"));
         assert "1 portion".equals(french.servingsFor(1, "")) && "2 portions".equals(french.servingsFor(2, ""));
         assert "AZERTYUIOPÉ|QSDFGHJKLMÈ|WXCVBNÇÀÊ".equals(rows(Language.FRENCH)) : rows(Language.FRENCH);
-        // The erase key and the last letters fill a row as wide as the first two: 4 beside seven letters, 2 beside nine.
+        // The first row is the widest, and the third leaves room for the clear and erase keys on either side.
         for (Language language : Language.values()) {
             String[][] rows = language.keyboard();
-            assert rows[0].length == 11 && rows[1].length == 11 && rows[2].length < 11 : language;
+            assert rows[0].length >= rows[1].length && rows[0].length - rows[2].length >= 2 : language;
         }
+        assert Keypad.widths(10, 9, 7)[0] == 0.5f && Keypad.widths(10, 9, 7)[1] == 1.5f && Keypad.widths(11, 11, 7)[1] == 2f && Keypad.widths(11, 11, 9)[1] == 1f;
         assert Language.of("Auto", "fr") == Language.FRENCH && Language.of("Auto", "sl") == Language.SLOVENIAN && Language.of("Auto", "de") == Language.ENGLISH;
         assert Language.of("English", "fr") == Language.ENGLISH && Language.of("Slovenščina", "fr") == Language.SLOVENIAN && Language.of("Français", "sl") == Language.FRENCH;
         assert Language.of(null, "fr") == Language.FRENCH && Language.of("Deutsch", "en") == Language.ENGLISH;

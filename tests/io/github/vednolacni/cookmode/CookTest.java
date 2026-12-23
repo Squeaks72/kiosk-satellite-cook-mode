@@ -169,6 +169,18 @@ public final class CookTest {
             if (cookbook.equals(goneBook)) throw new SourceException(SourceException.Kind.NO_COOKBOOK, "Mealie has no cookbook " + cookbook + " any more.");
             return new Page(list.subList(0, 1), false, 1);
         }
+        /** Searched for, a Mealie that finds pan in every step: two pan pizzas by name, and the rest after a page of them again. */
+        boolean ranked;
+        public Page recipes(String query, String cookbook, Order order, int page, boolean rest) throws SourceException {
+            if (!ranked) return RecipeSource.super.recipes(query, cookbook, order, page, rest);
+            calls.add("ranked " + query + " " + page + (rest ? " rest" : "") + (cookbook.isEmpty() ? "" : " in " + cookbook));
+            Summary detroit = new Summary("d", "Detroit-Style Pan Pizza", "", 0);
+            Summary foolproof = new Summary("f", "Foolproof Pan Pizza", "", 0);
+            Summary pancakes = new Summary("p", "Perfect Potato Pancakes", "", 0);
+            if (query.equals("gochujang")) return rest ? new Page(Collections.singletonList(pancakes), false, 2) : new Page(Collections.singletonList(detroit), true, 2, false, true);
+            if (!rest) return new Page(Arrays.asList(detroit, foolproof), false, 3, true, false);
+            return page == 1 ? new Page(Arrays.asList(detroit, foolproof), true, 3) : new Page(Collections.singletonList(pancakes), false, 3);
+        }
         public Recipe recipe(String id) throws SourceException { calls.add("recipe " + id); if (fail != null) throw fail; return recipe; }
         public void viewed(String id) { calls.add("viewed " + id); }
         public void cooked(String id, double servings) throws SourceException { calls.add("cooked " + id + " " + servings); if (fail != null) throw fail; }
@@ -286,7 +298,60 @@ public final class CookTest {
         norish();
         shoppingList();
         cookbooks();
+        searchRest();
         System.out.println("CookTest passed");
+    }
+
+    static void searchRest() {
+        // Searched for, the recipes named by the words come first, and a tap adds the rest after them, past a page that
+        // holds only those already shown.
+        fresh(settings());
+        source.ranked = true;
+        net.runAll();
+        cook.execute("openCookMode");
+        net.runAll();
+        cook.search("pan pizza");
+        net.runAll();
+        assert source.calls.get(source.calls.size() - 1).equals("ranked pan pizza 1") : source.calls;
+        assert ui.model.recipes.size() == 2 && ui.model.recipesRest && !ui.model.recipesMore;
+        cook.moreMatches();
+        net.runAll();
+        List<String> names = new ArrayList<>();
+        for (RecipeSource.Summary item : ui.model.recipes) names.add(item.name);
+        assert names.equals(Arrays.asList("Detroit-Style Pan Pizza", "Foolproof Pan Pizza", "Perfect Potato Pancakes")) : names;
+        assert source.calls.subList(source.calls.size() - 2, source.calls.size()).equals(Arrays.asList("ranked pan pizza 1 rest", "ranked pan pizza 2 rest")) : source.calls;
+        assert !ui.model.recipesRest && !ui.model.recipesMore;
+        // New words are names first again.
+        cook.search("pizza pan");
+        net.runAll();
+        assert ui.model.recipes.size() == 2 && ui.model.recipesRest;
+        // No name has the words: what was found, at once, and its next page is of the same list.
+        cook.search("gochujang");
+        net.runAll();
+        assert ui.model.recipes.size() == 1 && ui.model.recipesMore && !ui.model.recipesRest;
+        cook.moreMatches();
+        cook.loadMore();
+        net.runAll();
+        assert source.calls.get(source.calls.size() - 1).equals("ranked gochujang 2 rest") && ui.model.recipes.size() == 2 : source.calls;
+        // Search recipes brings the keys up on the first page, and with words searches for them with the keys down.
+        cook.execute("searchRecipes");
+        assert ui.model.keypadAsk == 1 && ui.model.page == Model.Page.HOME && host.overlays.containsKey(Cook.MAIN);
+        Map<String, Object> args = new HashMap<>();
+        args.put("args", Arrays.asList(" pan ", "pizza  "));
+        cook.execute("searchRecipes", args);
+        net.runAll();
+        assert "pan pizza".equals(ui.model.query) && ui.model.keypadAsk == 2 && source.calls.get(source.calls.size() - 1).equals("ranked pan pizza 1") : source.calls;
+        // Without words it is a new search, all recipes again.
+        cook.execute("searchRecipes");
+        net.runAll();
+        assert "".equals(ui.model.query) && ui.model.keypadAsk == 3 && source.calls.get(source.calls.size() - 1).equals("ranked  1") : source.calls;
+        cook.close();
+        assert ui.model == null || ui.model.keypadAsk == 0 || !host.overlays.containsKey(Cook.MAIN);
+        cook.execute("openCookMode");
+        assert ui.model.keypadAsk == 0 : "an ask is for the panel it opened";
+        assert Cook.words(Collections.<String, Object>singletonMap("args", "  gochujang ")).equals("gochujang") && Cook.words(null).isEmpty();
+        assert Cook.words(Collections.<String, Object>singletonMap("query", "chili")).equals("chili") && Cook.words(Collections.<String, Object>singletonMap("args", Collections.emptyList())).isEmpty();
+        source.ranked = false;
     }
 
     static void cookbooks() {

@@ -7,6 +7,7 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.net.UnknownHostException;
+import java.text.Normalizer;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -22,6 +23,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -43,6 +45,13 @@ final class MealieSource implements RecipeSource {
     /** Recipes with nutrition data are large. Nothing in this API should come near it. */
     private static final int LIMIT = 4 * 1024 * 1024;
     private static final int PAGE_SIZE = 24;
+    /**
+     * How many of Mealie's best matches are read at once to find those named by every word searched for. Mealie ranks them
+     * first, so a page this big holds them all for anything but the broadest words, and stays quick on an old tablet.
+     */
+    static final int NAMED_PAGE_SIZE = 100;
+    /** A page of the names Mealie's own filter found: two of the grid's usual pages, since a broad word finds hundreds. */
+    static final int FILTERED_PAGE_SIZE = 48;
     /** More than any recipe has in one step. Text is read through patterns under the plugin's lock, so it has a limit. */
     private static final int STEP_TEXT_MOST = 64 * 1024;
     /** No time in a recipe is longer than this many minutes. */
@@ -98,6 +107,8 @@ final class MealieSource implements RecipeSource {
     private volatile String groupSlug;
     /** Which of RECENT this server takes, as far as the source has learned. */
     private volatile int recent;
+    /** Whether this server filters on a recipe's name, until it says it cannot. */
+    private volatile boolean nameFilter = true;
 
     MealieSource(String address, String token, Http http) {
         this(address, token, http, Clock.systemUTC());
@@ -272,19 +283,104 @@ final class MealieSource implements RecipeSource {
     /** A cookbook is Mealie's own filter, by its slug, and goes with the words searched for as its sidebar's does. */
     @Override
     public Page recipes(String query, String cookbook, Order order, int page) throws SourceException {
-        StringBuilder path = new StringBuilder("/api/recipes?page=").append(Math.max(1, page)).append("&perPage=").append(PAGE_SIZE);
+        return recipes(query, cookbook, order, page, false);
+    }
+
+    /**
+     * Mealie finds a recipe by any one of the words, anywhere in it, and ranks first only the names that have the words
+     * as typed, so "pizza pan" brings every recipe with a pan in its steps before Detroit-Style Pan Pizza. With words
+     * searched for, the list is first the recipes whose names have every one of them, in Mealie's order of relevance;
+     * the rest of what Mealie found, in ingredients and steps, comes after them only when asked for with rest, and at
+     * once when no name has them all. Without words, or with the words in quotes as Mealie takes them, it is Mealie's
+     * list as it was.
+     *
+     * <p>Mealie's own filter on the name, which folds case and accents as nameNormalized, finds the names with each word
+     * somewhere in them, and the plugin keeps those where it starts a word. A server without that filter has its first
+     * hundred results read for the names instead.
+     */
+    @Override
+    public Page recipes(String query, String cookbook, Order order, int page, boolean rest) throws SourceException {
         String text = query == null ? "" : query.trim();
-        // Mealie folds accents and case, so ricet finds Ričet.
-        if (!text.isEmpty()) path.append("&search=").append(encode(text));
         String book = cookbook == null ? "" : cookbook.trim();
-        if (!book.isEmpty()) path.append("&cookbook=").append(encode(book));
+        List<String> wanted = text.contains("\"") ? Collections.<String>emptyList() : words(text);
+        StringBuilder path = new StringBuilder("/api/recipes?page=").append(Math.max(1, page)).append("&perPage=");
+        StringBuilder after = new StringBuilder();
+        // Mealie folds accents and case, so ricet finds Ričet.
+        if (!text.isEmpty()) after.append("&search=").append(encode(text));
+        if (!book.isEmpty()) after.append("&cookbook=").append(encode(book));
         try {
-            return recipes(path, order, page);
+            if (wanted.isEmpty()) return recipes(path.append(PAGE_SIZE).append(after), order, page);
+            // Searched for, the list is Mealie's relevance, which no order of the plugin's would keep.
+            if (rest) return without(read(path + String.valueOf(PAGE_SIZE) + after, page), wanted, false);
+            if (nameFilter) {
+                StringBuilder filter = new StringBuilder();
+                for (String word : new LinkedHashSet<>(wanted)) filter.append(filter.length() == 0 ? "" : " AND ").append("nameNormalized LIKE \"%").append(word).append("%\"");
+                String asked = path + String.valueOf(FILTERED_PAGE_SIZE) + after + "&queryFilter=" + encode(filter.toString());
+                Http.Response sent = send("GET", asked, null, true);
+                if (sent.status == 400) {
+                    // Older than the filter on the name: its first results are read for the names instead, from now on.
+                    nameFilter = false;
+                } else {
+                    Page like = page(Json.object(answer(sent, "GET", asked, false)), page);
+                    Page kept = without(like, wanted, true);
+                    // A name with a word only inside another, such as pan in Japanese, belongs to the rest.
+                    boolean dropped = kept.items.size() < like.items.size();
+                    if (page > 1) return new Page(kept.items, like.more, like.total, dropped, false);
+                    if (!kept.items.isEmpty()) {
+                        int found = like.total;
+                        if (!dropped) found = read(path + "1" + after, 1).total;
+                        return new Page(kept.items, like.more, found, dropped || found > like.total, false);
+                    }
+                }
+            }
+            if (!nameFilter) {
+                Page found = read(path + String.valueOf(NAMED_PAGE_SIZE) + after, page);
+                Page kept = without(found, wanted, true);
+                boolean whole = kept.items.size() == found.items.size();
+                if (!kept.items.isEmpty() || page > 1) return new Page(kept.items, whole && found.more, found.total, !whole, false);
+            }
+            // No name has every word: what Mealie found, an ordinary page of it, so an ingredient is found as before.
+            Page first = read(path + String.valueOf(PAGE_SIZE) + after, 1);
+            return new Page(first.items, first.more, first.total, false, true);
         } catch (SourceException missing) {
             // Mealie's own words for a cookbook deleted or renamed since its chips were read. Anything else is what it says.
             if (book.isEmpty() || missing.kind != SourceException.Kind.NOT_API || !missing.getMessage().contains("cookbook not found")) throw missing;
             throw new SourceException(SourceException.Kind.NO_COOKBOOK, "Mealie has no cookbook " + book + " any more.", missing);
         }
+    }
+
+    /** A page of Mealie's list, in the order it gives. */
+    private Page read(String path, int page) throws SourceException {
+        return page(Json.object(call("GET", path, null, true, false)), page);
+    }
+
+    /** The recipes of a page whose names have every word searched for, or, with named false, those whose names do not. */
+    private static Page without(Page found, List<String> wanted, boolean named) {
+        List<Summary> kept = new ArrayList<>();
+        for (Summary item : found.items) if (names(item.name, wanted) == named) kept.add(item);
+        return new Page(kept, found.more, found.total);
+    }
+
+    /**
+     * Whether a name has every word, each as a whole word or the start of one, in any order, letter case and accents
+     * aside: "piz" and "Pizza" are one, and "pan pizza" is in "Detroit-Style Pan Pizza" and "PAN PIZZA IN 1 HOUR".
+     */
+    static boolean names(String name, List<String> wanted) {
+        List<String> have = words(name);
+        for (String word : wanted) {
+            boolean found = false;
+            for (String one : have) found |= one.startsWith(word);
+            if (!found) return false;
+        }
+        return true;
+    }
+
+    /** The words of a text: letters and digits, without accents and in small letters. Anything else parts them. */
+    static List<String> words(String text) {
+        String plain = Normalizer.normalize(text == null ? "" : text, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+        List<String> words = new ArrayList<>();
+        for (String word : plain.split("[^\\p{L}\\p{N}]+")) if (!word.isEmpty()) words.add(word);
+        return words;
     }
 
     private Page recipes(StringBuilder path, Order order, int page) throws SourceException {
@@ -301,7 +397,11 @@ final class MealieSource implements RecipeSource {
         } else {
             body = call("GET", path + "&orderBy=name&orderDirection=asc", null, true, false);
         }
-        Map<String, Object> answer = Json.object(body);
+        return page(Json.object(body), page);
+    }
+
+    /** A page of Mealie's list as the plugin keeps it. */
+    private Page page(Map<String, Object> answer, int page) {
         List<Summary> items = new ArrayList<>();
         for (Object item : Json.list(answer.get("items"))) {
             Map<String, Object> recipe = Json.object(item);

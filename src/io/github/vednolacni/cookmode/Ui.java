@@ -18,6 +18,8 @@ interface Ui extends Awake.Scheduler {
         /** Only the recipes of the cookbook with this key, by name, or all of them again when it is the one shown. */
         void showCookbook(String key);
         void loadMore();
+        /** After the recipes named by the words searched for, the rest of what was found in ingredients and steps. */
+        void moreMatches();
         void refresh();
         void openPlanned(RecipeSource.Planned meal);
         void openRecipe(RecipeSource.Summary recipe);

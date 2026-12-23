@@ -4,7 +4,9 @@ package io.github.vednolacni.cookmode;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -38,6 +40,9 @@ final class HomeScreen implements Screen {
      */
     private static final int SHORT_SCREEN_DP = 560;
     private static final int QUERY_MOST = 60;
+    /** How tall a key is, and on a short screen such as a 960 by 480 Echo Show, where a row of results must stay in view above the keys. */
+    private static final int KEY_DP = 58;
+    private static final int KEY_SHORT_DP = 42;
 
     private final Parts parts;
     private final Ui.Actions actions;
@@ -90,6 +95,8 @@ final class HomeScreen implements Screen {
     private String shownFooter;
     private String answered;
     private boolean listLoading;
+    /** The last ask for the search keys this page answered. */
+    private int keypadAsked;
 
     HomeScreen(Parts parts, Ui.Actions actions, Images images, Strings strings, boolean wide, boolean withPlan, int widthPx, int heightPx, Runnable underFinger) {
         this.parts = parts;
@@ -200,13 +207,18 @@ final class HomeScreen implements Screen {
         }
         page.addView(body, new LinearLayout.LayoutParams(Parts.MATCH, 0, 1));
 
-        keypad = new Keypad(parts, strings, shortScreen ? 42 : 52, new Keypad.Keys() {
+        keypad = new Keypad(parts, strings, shortScreen ? KEY_SHORT_DP : KEY_DP, new Keypad.Keys() {
             @Override public void typed(String letter) {
                 if (typed.length() < QUERY_MOST) searchSoon(typed + letter.toLowerCase(Locale.ROOT));
             }
 
             @Override public void erase() {
                 if (!typed.isEmpty()) searchSoon(typed.substring(0, typed.length() - 1));
+            }
+
+            @Override public void clear() {
+                type("");
+                searchNow();
             }
 
             @Override public void close() {
@@ -219,7 +231,32 @@ final class HomeScreen implements Screen {
                 showKeypad(false);
             }
         });
-        page.addView(keypad.view(), parts.wide());
+        // As wide as the page on a phone-sized screen, and no wider than a phone's keys are in proportion on a tablet.
+        LinearLayout.LayoutParams keysAt = new LinearLayout.LayoutParams(Math.min(widthPx - parts.px(40), parts.px(Keypad.WIDEST_DP)), Parts.WRAP);
+        keysAt.gravity = Gravity.CENTER_HORIZONTAL;
+        page.addView(keypad.view(), keysAt);
+        hideKeysOnScroll();
+    }
+
+    /**
+     * The keys go when the results are dragged, as a phone's do, so what was found has the screen. What was typed is
+     * searched for at once. A drag the list took from a card under the finger comes without its touch down.
+     */
+    private void hideKeysOnScroll() {
+        final int slop = ViewConfiguration.get(parts.context()).getScaledTouchSlop();
+        final float[] downAt = {Float.NaN};
+        gridScroll.setOnTouchListener((list, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) downAt[0] = event.getY();
+            else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) downAt[0] = Float.NaN;
+            else if (action == MotionEvent.ACTION_MOVE && keypad.open() && (Float.isNaN(downAt[0]) || Math.abs(event.getY() - downAt[0]) > slop)) {
+                Parts.guard(() -> {
+                    searchNow();
+                    showKeypad(false);
+                });
+            }
+            return false;
+        });
     }
 
     @Override public View view() {
@@ -237,6 +274,14 @@ final class HomeScreen implements Screen {
             return;
         }
         query = model.query;
+        if (model.keypadAsk != keypadAsked) {
+            keypadAsked = model.keypadAsk;
+            search.removeCallbacks(searchLater);
+            if (model.keypadAsk > 0) {
+                type(model.query);
+                showKeypad(model.query.isEmpty());
+            }
+        }
         // What the cook is typing wins over the answer to what they typed before.
         if (!keypad.open() && !model.query.equals(typed.trim())) type(model.query);
         showBooks(model.cookbooks);
@@ -562,8 +607,14 @@ final class HomeScreen implements Screen {
                 LinearLayout.LayoutParams cellAt = parts.fill(1);
                 if (column > 0) cellAt.setMarginStart(parts.px(12));
                 int index = at + column;
-                if (index < recipes.size()) row.addView(cell(recipes.get(index)), cellAt);
-                else row.addView(new View(parts.context()), cellAt);
+                if (index < recipes.size()) {
+                    row.addView(cell(recipes.get(index)), cellAt);
+                } else {
+                    // No height of its own: a bare View takes all it is offered, which with a short list is the whole
+                    // page, and pushed what is under the list, such as More matches, out of sight.
+                    cellAt.height = 0;
+                    row.addView(new View(parts.context()), cellAt);
+                }
             }
             rows.addView(row, parts.wide(12));
         }
@@ -582,7 +633,7 @@ final class HomeScreen implements Screen {
 
     private void showFooter(Model model) {
         // With a problem in the banner, an empty list says nothing about the recipes.
-        String state = model.recipesLoading ? "loading" : model.recipes.isEmpty() && model.banner == null ? "none" : model.recipesMore ? "more" : "";
+        String state = model.recipesLoading ? "loading" : model.recipes.isEmpty() && model.banner == null ? "none" : model.recipesMore ? "more" : model.recipesRest ? "rest" : "";
         if (state.equals(shownFooter)) return;
         shownFooter = state;
         footer.removeAllViews();
@@ -600,6 +651,10 @@ final class HomeScreen implements Screen {
             LinearLayout.LayoutParams at = parts.wide(16);
             at.gravity = Gravity.CENTER_HORIZONTAL;
             footer.addView(parts.pill(model.strings.loadMore, false, actions::loadMore), at);
+        } else if (state.equals("rest")) {
+            LinearLayout.LayoutParams at = parts.wide(16);
+            at.gravity = Gravity.CENTER_HORIZONTAL;
+            footer.addView(parts.pill(model.strings.moreMatches, false, actions::moreMatches), at);
         }
     }
 

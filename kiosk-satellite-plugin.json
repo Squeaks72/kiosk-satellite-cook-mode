@@ -358,6 +358,10 @@
       "title": "Toggle Cook Mode"
     },
     {
+      "id": "searchRecipes",
+      "title": "Search recipes"
+    },
+    {
       "id": "cookToday",
       "title": "Cook today's meal"
     },

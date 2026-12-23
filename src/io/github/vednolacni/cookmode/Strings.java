@@ -103,6 +103,7 @@ final class Strings {
     final String addAgain;
     final String problemListReadOnly;
     final String problemNoList;
+    final String moreMatches;
     private final DateTimeFormatter longDate;
     private final DateTimeFormatter shortDate;
     /** The meal slots of Norish and Mealie in this language, by the name the app sends. Empty where they stay as they come. */
@@ -136,6 +137,7 @@ final class Strings {
         "Delete", "Fewer servings", "More servings", "Start timer %s", "Back to the recipes",
         "Add to shopping list", "Adding to the shopping list…", "Added %1$d ingredient to %2$s", "Added %1$d ingredients to %2$s",
         "%s is already on %s. Add its ingredients again?", "Add again", "{app} does not let the token's user change this shopping list.", "{app} has no shopping list by the name set in the plugin settings.",
+        "More matches in ingredients and steps",
         "Breakfast", "Lunch", "Dinner", "Snack", "Side", "Drink", "Dessert",
     };
 
@@ -162,6 +164,7 @@ final class Strings {
         "Izbriši", "Manj porcij", "Več porcij", "Zaženi časovnik %s", "Nazaj na recepte",
         "Dodaj na nakupovalni seznam", "Dodajam na nakupovalni seznam …", "Na seznam %2$s dodana %1$d sestavina", "Na seznam %2$s dodanih sestavin: %1$d",
         "Recept »%s« je že na seznamu %s. Dodam njegove sestavine še enkrat?", "Dodaj še enkrat", "{app} uporabniku tega žetona ne dovoli spreminjati nakupovalnega seznama.", "{app} nima nakupovalnega seznama z imenom iz nastavitev vtičnika.",
+        "Več zadetkov v sestavinah in korakih",
         "Zajtrk", "Kosilo", "Večerja", "Prigrizek", "Priloga", "Pijača", "Sladica",
     };
 
@@ -193,6 +196,7 @@ final class Strings {
         "Effacer", "Moins de portions", "Plus de portions", "Lancer le minuteur %s", "Retour aux recettes",
         "Ajouter à la liste de courses", "Ajout à la liste de courses…", "%1$d ingrédient ajouté à %2$s", "%1$d ingrédients ajoutés à %2$s",
         "%s est déjà sur %s. Ajouter ses ingrédients encore une fois ?", "Ajouter encore", "{app} ne permet pas à l’utilisateur de ce jeton de modifier cette liste de courses.", "{app} n’a pas de liste de courses portant le nom indiqué dans les réglages du plugin.",
+        "Plus de résultats dans les ingrédients et les étapes",
         "Petit-déjeuner", "Déjeuner", "Dîner", "Collation", "Accompagnement", "Boisson", "Dessert",
     };
 
@@ -382,6 +386,7 @@ final class Strings {
         addAgain = words[i++];
         problemListReadOnly = words[i++];
         problemNoList = words[i++];
+        moreMatches = words[i++];
     }
 
     /** "Added 9 ingredients to Groceries". Slovenian's says the count after a colon, which fits each of its plural forms. */

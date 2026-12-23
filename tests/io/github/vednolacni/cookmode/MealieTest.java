@@ -23,6 +23,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * MealieSource against local servers, each at the root of its own port as Mealie must be, that answer the way Mealie
@@ -253,11 +255,46 @@ public final class MealieTest {
         assert (servers.get("v3.31") + "/api/media/recipes/" + GOLAZ + "/images/min-original.webp#Xy12").equals(first.items.get(0).image);
         RecipeSource.Page second = mealie.recipes("", RecipeSource.Order.NAME, 2);
         assert second.items.size() == 6 && !second.more && second.total == 30 && "Ričet".equals(second.items.get(5).name);
-        // Accents folded by Mealie, so ricet finds Ričet. The search is sent as typed.
+        // Accents folded by Mealie, so ricet finds Ričet. The search is sent as typed, in Mealie's order of relevance, and
+        // the list is first the recipes named by the words: the two with ričet only in their steps wait for a tap.
+        // Mealie's filter on the name finds them, and a page of one says how much was found in all.
+        requests.clear();
         RecipeSource.Page found = mealie.recipes(" ričet ", RecipeSource.Order.NAME, 1);
-        assert last().equals("v3.31 GET /api/recipes?page=1&perPage=24&search=ri%C4%8Det&orderBy=name&orderDirection=asc token ") : last();
+        assert requests.equals(Arrays.asList("v3.31 GET /api/recipes?page=1&perPage=48&search=ri%C4%8Det&queryFilter=nameNormalized+LIKE+%22%25ricet%25%22 token ",
+            "v3.31 GET /api/recipes?page=1&perPage=1&search=ri%C4%8Det token ")) : requests;
         assert found.items.size() == 1 && RICET.equals(found.items.get(0).id) && found.items.get(0).minutes == 45 && "".equals(found.items.get(0).image);
+        assert !found.more && found.rest && !found.wide && found.total == 3 : found.total;
         assert mealie.recipes("ricet", RecipeSource.Order.NAME, 1).items.size() == 1;
+        // The rest is Mealie's own list in ordinary pages, without the names shown already.
+        RecipeSource.Page rest = mealie.recipes(" ričet ", "", RecipeSource.Order.NAME, 1, true);
+        assert last().equals("v3.31 GET /api/recipes?page=1&perPage=24&search=ri%C4%8Det token ") : last();
+        assert names(rest).equals(Arrays.asList("Recept 03", "Recept 04")) && !rest.more && !rest.rest : names(rest);
+        // Every word, in any order, each a word of the name or the start of one, and Recently made changes nothing.
+        RecipeSource.Page both = mealie.recipes("07 rec", RecipeSource.Order.RECENT, 1);
+        assert requests.get(requests.size() - 2).equals("v3.31 GET /api/recipes?page=1&perPage=48&search=07+rec&queryFilter=nameNormalized+LIKE+%22%2507%25%22+AND+nameNormalized+LIKE+%22%25rec%25%22 token ") : requests;
+        assert names(both).equals(Collections.singletonList("Recept 07")) && both.rest : names(both);
+        // The middle of a word is no start of one, so no name has "ecept": Mealie's own list, best match first, in pages.
+        RecipeSource.Page middle = mealie.recipes("ecept 07", RecipeSource.Order.NAME, 1);
+        assert middle.wide && middle.more && middle.items.size() == 24 && "Recept 07".equals(middle.items.get(0).name) && middle.total == 28 : names(middle);
+        assert mealie.recipes("ecept 07", "", RecipeSource.Order.NAME, 2, true).items.size() == 4 && last().equals("v3.31 GET /api/recipes?page=2&perPage=24&search=ecept+07 token ") : last();
+        // No name has the words: Mealie's list at once, an ordinary page of it, so an ingredient is found as before.
+        RecipeSource.Page soup = mealie.recipes("lonec", RecipeSource.Order.NAME, 1);
+        assert names(soup).equals(Arrays.asList("Recept 20", "Recept 21", "Recept 22")) && soup.wide && !soup.rest && !soup.more : names(soup);
+        // Words in quotes are Mealie's phrase, and its list as it was, by name.
+        mealie.recipes("\"recept 07\"", RecipeSource.Order.NAME, 1);
+        assert last().equals("v3.31 GET /api/recipes?page=1&perPage=24&search=%22recept+07%22&orderBy=name&orderDirection=asc token ") : last();
+        // A server without the filter on the name has its first hundred results read for the names, and is not asked again.
+        MealieSource plain = source("v3.0");
+        requests.clear();
+        RecipeSource.Page olderFound = plain.recipes("rec 07", RecipeSource.Order.NAME, 1);
+        assert names(olderFound).equals(Collections.singletonList("Recept 07")) && olderFound.rest && !olderFound.wide : names(olderFound);
+        assert requests.size() == 2 && last().equals("v3.0 GET /api/recipes?page=1&perPage=100&search=rec+07 token ") : requests;
+        plain.recipes("rec 07", RecipeSource.Order.NAME, 1);
+        assert last().equals("v3.0 GET /api/recipes?page=1&perPage=100&search=rec+07 token ") && requests.size() == 3 : requests;
+        // What a name has, case, accents and word order aside.
+        assert MealieSource.names("Detroit-Style Pan Pizza", MealieSource.words("pizza PAN")) && MealieSource.names("PAN PIZZA IN 1 HOUR", MealieSource.words("pan piz"));
+        assert !MealieSource.names("Perfect Potato Pancakes", MealieSource.words("pan pizza")) && !MealieSource.names("Super Easy Sheet Pan Pizza", MealieSource.words("pizza heat"));
+        assert MealieSource.names("Ričet z ječmenom", MealieSource.words("JECM ricet")) && !MealieSource.names("Ričet", MealieSource.words("icet"));
         // Recently made: last made first, never made last.
         requests.clear();
         RecipeSource.Page recent = mealie.recipes("", RecipeSource.Order.RECENT, 1);
@@ -533,8 +570,8 @@ public final class MealieTest {
         for (RecipeSource.Summary item : stews.items) found.add(item.name);
         assert found.equals(Arrays.asList("Golaž", "Ričet")) && !stews.more && stews.total == 2 : found;
         RecipeSource.Page both = mealie.recipes(" ričet ", "enolonciniki", RecipeSource.Order.NAME, 1);
-        assert last().equals("v3.31 GET /api/recipes?page=1&perPage=24&search=ri%C4%8Det&cookbook=enolonciniki&orderBy=name&orderDirection=asc token ") : last();
-        assert both.items.size() == 1 && RICET.equals(both.items.get(0).id);
+        assert requests.get(requests.size() - 2).equals("v3.31 GET /api/recipes?page=1&perPage=48&search=ri%C4%8Det&cookbook=enolonciniki&queryFilter=nameNormalized+LIKE+%22%25ricet%25%22 token ") : requests;
+        assert both.items.size() == 1 && RICET.equals(both.items.get(0).id) && !both.rest;
         assert mealie.recipes("", "enolonciniki", RecipeSource.Order.RECENT, 1).items.get(0).id.equals(GOLAZ);
         assert last().equals("v3.31 GET /api/recipes?page=1&perPage=24&cookbook=enolonciniki&orderBy=lastMade&orderDirection=desc&orderByNullPosition=last token ") : last();
         // A slug is sent as a value, never as more of the address. No cookbook is all of them, as before.
@@ -854,6 +891,9 @@ public final class MealieTest {
                 "recipeServings", 2, "recipeYieldQuantity", 0, "recipeYield", "", "totalTime", null, "prepTime", null, "performTime", null,
                 "createdAt", "2026-09-" + number + "T08:00:00", "lastMade", i == 5 ? "2026-11-01T12:00:00" : null);
             if (v331) recipe.put("totalTimeSeconds", null);
+            // Words Mealie's search finds in a recipe's ingredients and steps, never in its name.
+            if (i == 3 || i == 4) recipe.put("description", "Ostanek ričeta.");
+            if (i >= 20 && i <= 22) recipe.put("description", "Lonec juhe.");
             all.add(recipe);
         }
         return all;
@@ -882,13 +922,39 @@ public final class MealieTest {
             for (Map<String, Object> recipe : items) if (GOLAZ.equals(recipe.get("id")) || RICET.equals(recipe.get("id"))) shelf.add(recipe);
             items = shelf;
         }
+        // Mealie finds a recipe by any one of the words, in its name or anywhere else in it, and with no order asked for
+        // ranks first the names that have the most of them. A phrase in quotes is found as it is.
         String search = params.get("search");
         if (search != null) {
             List<Map<String, Object>> found = new ArrayList<>();
+            String typed = fold(search).trim();
+            final String[] words = typed.startsWith("\"") ? new String[] {typed.replace("\"", "")} : typed.split(" +");
             for (Map<String, Object> recipe : items) {
-                for (String word : fold(search).split(" +")) if (!word.isEmpty() && fold(Json.text(recipe.get("name"))).contains(word) && !found.contains(recipe)) found.add(recipe);
+                String inside = fold(Json.text(recipe.get("name")) + " " + Json.text(recipe.get("description")));
+                for (String word : words) if (!word.isEmpty() && inside.contains(word) && !found.contains(recipe)) found.add(recipe);
             }
             items = found;
+            if (!params.containsKey("orderBy")) Collections.sort(items, (a, b) -> named(b, words) - named(a, words));
+        }
+        boolean ranked = search != null && !params.containsKey("orderBy");
+        // Mealie 3.31 filters on the name as nameNormalized, folded; this server's older flavors know no such field.
+        String filter = params.get("queryFilter");
+        if (filter != null) {
+            if (!flavor.equals("v3.31")) {
+                send(exchange, 400, "{\"detail\":\"invalid attribute string: 'name_normalized' does not exist on this schema\"}");
+                return;
+            }
+            Matcher like = Pattern.compile("nameNormalized LIKE \"%([^\"%]*)%\"").matcher(filter);
+            List<String> parts = new ArrayList<>();
+            while (like.find()) parts.add(like.group(1));
+            assert !parts.isEmpty() : filter;
+            List<Map<String, Object>> named = new ArrayList<>();
+            for (Map<String, Object> recipe : items) {
+                boolean all = true;
+                for (String part : parts) all &= fold(Json.text(recipe.get("name"))).contains(part);
+                if (all) named.add(recipe);
+            }
+            items = named;
         }
         String by = params.containsKey("orderBy") ? params.get("orderBy") : "name";
         Map<String, String> fields = new HashMap<>();
@@ -902,7 +968,7 @@ public final class MealieTest {
         final String field = fields.get(by);
         final boolean down = "desc".equals(params.get("orderDirection"));
         final boolean nullsLast = "last".equals(params.get("orderByNullPosition"));
-        Collections.sort(items, (a, b) -> {
+        if (!ranked) Collections.sort(items, (a, b) -> {
             String x = Json.text(a.get(field));
             String y = Json.text(b.get(field));
             if (x.isEmpty() != y.isEmpty()) return x.isEmpty() == nullsLast ? 1 : -1;
@@ -916,6 +982,13 @@ public final class MealieTest {
         Map<String, Object> answer = map("page", page, "per_page", perPage, "total", items.size(), "total_pages", pages, "items", shown,
             "next", page < pages ? "/recipes?page=" + (page + 1) + "&perPage=" + perPage : null, "previous", page > 1 ? "/recipes?page=" + (page - 1) + "&perPage=" + perPage : null);
         send(exchange, 200, Json.write(answer));
+    }
+
+    /** How many of the words a recipe's name has, which is how Mealie ranks what it found. */
+    static int named(Map<String, Object> recipe, String[] words) {
+        int count = 0;
+        for (String word : words) if (!word.isEmpty() && fold(Json.text(recipe.get("name"))).contains(word)) count++;
+        return count;
     }
 
     static Map<String, Object> recipe(String flavor, String key, boolean v331, boolean v2) {
@@ -1135,6 +1208,12 @@ public final class MealieTest {
 
     static List<Object> list(Object... items) {
         return new ArrayList<>(Arrays.asList(items));
+    }
+
+    static List<String> names(RecipeSource.Page page) {
+        List<String> names = new ArrayList<>();
+        for (RecipeSource.Summary item : page.items) names.add(item.name);
+        return names;
     }
 
     static String fold(String text) {
