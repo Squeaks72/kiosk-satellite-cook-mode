@@ -6,6 +6,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -18,7 +20,8 @@ import java.util.Locale;
  * The first page: the meal, the plan and every recipe. Today's meals come first, one tap from cooking, and the recipes
  * are there for anyone who does not plan at all. A household that never plans can turn the plan off, and the recipes
  * take the whole page. The two lists update apart from the search field, which keeps what is typed in it through every
- * answer.
+ * answer. With Mealie, a chip for each of its cookbooks follows All and Recent, in a row that scrolls sideways when they
+ * are more than the width holds, and narrows the recipes to the cookbook's, with any words searched for.
  */
 final class HomeScreen implements Screen {
     private static final long SEARCH_AFTER_MS = 500L;
@@ -60,6 +63,14 @@ final class HomeScreen implements Screen {
     private final View orders;
     private final TextView orderAll;
     private final TextView orderRecent;
+    /** The row the chips are in, and the cookbooks' chips, which come and go with what the app has, after a line. */
+    private final LinearLayout chipRow;
+    private final HorizontalScrollView chipScroll;
+    /** The chip last chosen, to bring a new choice into view, such as one Home Assistant made off the edge. */
+    private View chosenChip;
+    private final View chipLine;
+    private final List<TextView> bookChips = new ArrayList<>();
+    private List<RecipeSource.Cookbook> shownBooks = new ArrayList<>();
     private final LinearLayout plan;
     /** The plan's own scrolling pane on a wide screen, or nothing. */
     private final View planPane;
@@ -127,12 +138,26 @@ final class HomeScreen implements Screen {
         searchRow.addView(search, parts.fill(1));
         searchRow.addView(clear);
 
-        LinearLayout orderRow = parts.row();
-        orderAll = orderChip(strings.all, RecipeSource.Order.NAME);
-        orderRecent = orderChip(strings.recent, RecipeSource.Order.RECENT);
-        orderRow.addView(orderAll, parts.wrap());
-        orderRow.addView(orderRecent, parts.after(8));
-        orders = orderRow;
+        chipRow = parts.row();
+        RecipeSource.Order name = RecipeSource.Order.NAME;
+        RecipeSource.Order recent = RecipeSource.Order.RECENT;
+        orderAll = chip(strings.all, () -> actions.showOrder(name));
+        orderRecent = chip(strings.recent, () -> actions.showOrder(recent));
+        chipRow.addView(orderAll, parts.wrap());
+        chipRow.addView(orderRecent, parts.after(8));
+        chipLine = new View(parts.context());
+        chipLine.setBackgroundColor(parts.theme().color("outlineVariant"));
+        chipLine.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lineAt = new LinearLayout.LayoutParams(parts.px(1), parts.px(28));
+        lineAt.setMarginStart(parts.px(12));
+        chipRow.addView(chipLine, lineAt);
+        // A row wider than the page scrolls sideways, and fades at the edge where more chips wait.
+        chipScroll = new HorizontalScrollView(parts.context());
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setHorizontalFadingEdgeEnabled(true);
+        chipScroll.setFadingEdgeLength(parts.px(40));
+        chipScroll.addView(chipRow, new FrameLayout.LayoutParams(Parts.WRAP, Parts.WRAP));
+        orders = chipScroll;
 
         plan = parts.column();
         rows = parts.column();
@@ -214,8 +239,21 @@ final class HomeScreen implements Screen {
         query = model.query;
         // What the cook is typing wins over the answer to what they typed before.
         if (!keypad.open() && !model.query.equals(typed.trim())) type(model.query);
-        order(orderAll, model.order == RecipeSource.Order.NAME);
-        order(orderRecent, model.order == RecipeSource.Order.RECENT);
+        showBooks(model.cookbooks);
+        boolean anyBook = !model.cookbook.isEmpty();
+        order(orderAll, !anyBook && model.order == RecipeSource.Order.NAME);
+        order(orderRecent, !anyBook && model.order == RecipeSource.Order.RECENT);
+        View chosen = anyBook ? null : model.order == RecipeSource.Order.NAME ? orderAll : orderRecent;
+        for (int i = 0; i < bookChips.size(); i++) {
+            boolean on = shownBooks.get(i).key.equals(model.cookbook);
+            order(bookChips.get(i), on);
+            if (on) chosen = bookChips.get(i);
+        }
+        if (chosen != chosenChip) {
+            chosenChip = chosen;
+            final View whole = chosen;
+            if (whole != null) chipScroll.post(() -> Parts.guard(() -> reveal(whole)));
+        }
         showPlan(model);
         showGrid(model);
         // The server answers again, so a picture that failed, perhaps with Wi-Fi still joining, gets another try.
@@ -317,7 +355,33 @@ final class HomeScreen implements Screen {
         recipesTitle.setVisibility(searching || !withPlan ? View.GONE : View.VISIBLE);
     }
 
-    private TextView orderChip(String label, RecipeSource.Order order) {
+    /** Scroll the chip row so the chosen chip is whole, with a little of its neighbour showing past it. */
+    private void reveal(View chip) {
+        int left = chip.getLeft();
+        int right = chip.getRight();
+        int from = chipScroll.getScrollX();
+        int width = chipScroll.getWidth();
+        if (width == 0) return;
+        if (left < from) chipScroll.smoothScrollTo(Math.max(0, left - parts.px(48)), 0);
+        else if (right > from + width) chipScroll.smoothScrollTo(right - width + parts.px(48), 0);
+    }
+
+    /** The cookbooks' chips, made again only when the cookbooks change, since making them under a finger takes its tap. */
+    private void showBooks(List<RecipeSource.Cookbook> books) {
+        if (books.equals(shownBooks)) return;
+        for (TextView old : bookChips) chipRow.removeView(old);
+        bookChips.clear();
+        shownBooks = new ArrayList<>(books);
+        for (RecipeSource.Cookbook book : shownBooks) {
+            String key = book.key;
+            TextView one = chip(book.name, () -> actions.showCookbook(key));
+            bookChips.add(one);
+            chipRow.addView(one, parts.after(8));
+        }
+        chipLine.setVisibility(bookChips.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private TextView chip(String label, Runnable tap) {
         TextView chip = parts.text(label, 14, 600, "onSurfaceVariant", 1);
         chip.setGravity(Gravity.CENTER);
         chip.setMinHeight(parts.px(48));
@@ -328,13 +392,13 @@ final class HomeScreen implements Screen {
         int any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
         chip.measure(any, any);
         chip.setMinWidth(chip.getMeasuredWidth());
-        Parts.onTap(chip, () -> actions.showOrder(order));
+        Parts.onTap(chip, tap);
         return chip;
     }
 
     /**
-     * The chosen order shows in more than a shade, which is under 1.3:1 from the other chip in KS's colors: it has a check
-     * mark, and TalkBack hears that it is selected.
+     * The chosen order or cookbook shows in more than a shade, which is under 1.3:1 from the other chips in KS's colors: it
+     * has a check mark, and TalkBack hears that it is selected.
      */
     private void order(TextView chip, boolean selected) {
         chip.setBackground(parts.ripple(parts.theme().color(selected ? "primaryContainer" : "surfaceContainerHigh"), 100));

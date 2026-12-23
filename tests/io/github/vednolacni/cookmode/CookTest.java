@@ -159,6 +159,16 @@ public final class CookTest {
             if (fail != null) throw fail;
             return new Page(list, page < 2, 30);
         }
+        /** Cookbooks, as Mealie has them, and the one that is gone when asked for. */
+        List<Cookbook> books = new ArrayList<>();
+        String goneBook = "";
+        public List<Cookbook> cookbooks() throws SourceException { calls.add("cookbooks"); if (fail != null) throw fail; return books; }
+        public Page recipes(String query, String cookbook, Order order, int page) throws SourceException {
+            calls.add("recipes " + query + " " + order + " " + page + " in " + cookbook);
+            if (fail != null) throw fail;
+            if (cookbook.equals(goneBook)) throw new SourceException(SourceException.Kind.NO_COOKBOOK, "Mealie has no cookbook " + cookbook + " any more.");
+            return new Page(list.subList(0, 1), false, 1);
+        }
         public Recipe recipe(String id) throws SourceException { calls.add("recipe " + id); if (fail != null) throw fail; return recipe; }
         public void viewed(String id) { calls.add("viewed " + id); }
         public void cooked(String id, double servings) throws SourceException { calls.add("cooked " + id + " " + servings); if (fail != null) throw fail; }
@@ -275,7 +285,115 @@ public final class CookTest {
         longRest();
         norish();
         shoppingList();
+        cookbooks();
         System.out.println("CookTest passed");
+    }
+
+    static void cookbooks() {
+        // Which get a chip: all of them in the app's order, or those the setting names, in its order, by a whole word.
+        List<RecipeSource.Cookbook> all = Arrays.asList(new RecipeSource.Cookbook("breakfast-brunch", "Breakfast & Brunch"), new RecipeSource.Cookbook("lunch", "Lunch"),
+            new RecipeSource.Cookbook("dinner", "Dinner"), new RecipeSource.Cookbook("quick-dinners", "Quick Dinners"), new RecipeSource.Cookbook("kenji", "Kenji López-Alt"));
+        assert Cook.shelves(all, "").equals(all) && Cook.shelves(all, null).equals(all);
+        List<String> keys = new ArrayList<>();
+        for (RecipeSource.Cookbook book : Cook.shelves(all, " dinner, kenji lopez , BREAKFAST,, nothing, quick dinners, dinner")) keys.add(book.key);
+        // Dinner is that book, not Quick Dinners; a name given twice is one chip; one Mealie lacks is none.
+        assert keys.equals(Arrays.asList("dinner", "kenji", "breakfast-brunch", "quick-dinners")) : keys;
+        assert Cook.shelves(all, "din").isEmpty() && Cook.shelves(all, "nothing").isEmpty();
+
+        // An app without cookbooks has no chips, and the list is read as before. They are read at the start, with the plan.
+        fresh(settings());
+        net.runAll();
+        assert source.calls.contains("cookbooks");
+        cook.execute("openCookMode");
+        net.runAll();
+        assert source.calls.contains("cookbooks") && ui.model.cookbooks.isEmpty() && ui.model.cookbook.isEmpty();
+
+        // With them, a chip narrows the list to its cookbook, by name, with the words searched for.
+        fresh(settings());
+        source.books = new ArrayList<>(all);
+        net.runAll();
+        cook.execute("openCookMode");
+        net.runAll();
+        assert ui.model.cookbooks.equals(all) : ui.model.cookbooks;
+        cook.showOrder(RecipeSource.Order.RECENT);
+        net.runAll();
+        cook.showCookbook("dinner");
+        net.runAll();
+        assert source.calls.get(source.calls.size() - 1).equals("recipes  NAME 1 in dinner") : source.calls;
+        assert "dinner".equals(ui.model.cookbook) && ui.model.order == RecipeSource.Order.NAME && ui.model.recipes.size() == 1;
+        cook.search("soup");
+        net.runAll();
+        assert source.calls.get(source.calls.size() - 1).equals("recipes soup NAME 1 in dinner") && "dinner".equals(ui.model.cookbook);
+        // Another chip takes its place; the same chip again, or All, is all recipes again, still with the words.
+        cook.showCookbook("lunch");
+        net.runAll();
+        assert source.calls.get(source.calls.size() - 1).equals("recipes soup NAME 1 in lunch");
+        cook.showCookbook("lunch");
+        net.runAll();
+        assert source.calls.get(source.calls.size() - 1).equals("recipes soup NAME 1") && ui.model.cookbook.isEmpty();
+        cook.showCookbook("dinner");
+        cook.showOrder(RecipeSource.Order.NAME);
+        net.runAll();
+        assert source.calls.get(source.calls.size() - 1).equals("recipes soup NAME 1") && ui.model.cookbook.isEmpty();
+        // Recent is not a cookbook's either. A key with no chip does nothing.
+        cook.showCookbook("dinner");
+        cook.showOrder(RecipeSource.Order.RECENT);
+        net.runAll();
+        assert source.calls.get(source.calls.size() - 1).equals("recipes soup RECENT 1") && ui.model.cookbook.isEmpty();
+        int calls = source.calls.size();
+        cook.showCookbook("../everything");
+        net.runAll();
+        assert source.calls.size() == calls && ui.model.cookbook.isEmpty();
+
+        // The setting picks and orders the chips; a chosen one it leaves out no longer narrows the list.
+        cook.showCookbook("lunch");
+        net.runAll();
+        Map<String, Object> values = settings();
+        values.put("cookbooks", "Dinner, Breakfast");
+        cook.configure(values);
+        net.runAll();
+        assert ui.model.cookbooks.equals(Arrays.asList(all.get(2), all.get(0))) && ui.model.cookbook.isEmpty() : ui.model.cookbooks;
+        assert source.calls.get(source.calls.size() - 1).equals("recipes soup NAME 1") : source.calls;
+
+        // A cookbook deleted in Mealie meanwhile: all recipes again, the chips read again, and no banner over the page.
+        cook.showCookbook("dinner");
+        source.goneBook = "dinner";
+        source.books = new ArrayList<>(Arrays.asList(all.get(0)));
+        int books = Collections.frequency(source.calls, "cookbooks");
+        net.runAll();
+        assert ui.model.cookbook.isEmpty() && ui.model.banner == null && ui.model.cookbooks.equals(Collections.singletonList(all.get(0))) : ui.model.cookbooks;
+        assert Collections.frequency(source.calls, "cookbooks") == books + 1 && source.calls.get(source.calls.size() - 1).equals("recipes soup NAME 1") : source.calls;
+
+        // Home Assistant sees the chips as a select, and narrows the list with it, by a cookbook's name, without leaving the page.
+        assert "All".equals(host.entities.get("cookbook")) : host.entities.get("cookbook");
+        cook.openRecipe(new RecipeSource.Summary("7", "Pancakes", "", 30));
+        net.runAll();
+        cook.onEvent("select.cookbook", event("option", "Breakfast & Brunch"));
+        net.runAll();
+        assert ui.model.page == Model.Page.RECIPE && "breakfast-brunch".equals(ui.model.cookbook) && "Breakfast & Brunch".equals(host.entities.get("cookbook"));
+        assert source.calls.get(source.calls.size() - 1).equals("recipes soup NAME 1 in breakfast-brunch") : source.calls;
+        cook.onEvent("select.cookbook", event("option", "All"));
+        net.runAll();
+        assert ui.model.cookbook.isEmpty() && "All".equals(host.entities.get("cookbook"));
+        boolean unknown = false;
+        try {
+            cook.onEvent("select.cookbook", event("option", "Lunch"));
+        } catch (IllegalArgumentException expected) {
+            unknown = true;
+        }
+        assert unknown && ui.model.cookbook.isEmpty();
+        cook.home();
+
+        // Refresh reads them again; a note from the plan searches all recipes, not the chosen cookbook's.
+        source.books = new ArrayList<>(all);
+        cook.refresh();
+        net.runAll();
+        assert ui.model.cookbooks.equals(Arrays.asList(all.get(2), all.get(0)));
+        cook.showCookbook("breakfast-brunch");
+        net.runAll();
+        cook.openPlanned(source.plan.get(1));
+        net.runAll();
+        assert source.calls.get(source.calls.size() - 1).equals("recipes Leftovers NAME 1") && ui.model.cookbook.isEmpty() : source.calls;
     }
 
     static List<String> shopCalls() {

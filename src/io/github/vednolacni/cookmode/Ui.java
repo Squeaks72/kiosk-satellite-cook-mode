@@ -13,7 +13,10 @@ interface Ui extends Awake.Scheduler {
         void close();
         void home();
         void search(String query);
+        /** All recipes by name, or the recent ones. Either way not only a cookbook's. */
         void showOrder(RecipeSource.Order order);
+        /** Only the recipes of the cookbook with this key, by name, or all of them again when it is the one shown. */
+        void showCookbook(String key);
         void loadMore();
         void refresh();
         void openPlanned(RecipeSource.Planned meal);

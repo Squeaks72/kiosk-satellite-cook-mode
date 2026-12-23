@@ -39,6 +39,9 @@ final class Cook implements Ui.Actions {
     static final String VIEW = "view";
     static final String CLOSED = "Closed";
     static final String OPEN = "Open";
+    /** The select that narrows the recipes to a cookbook from Home Assistant, and its option for all of them. */
+    static final String COOKBOOK = "cookbook";
+    static final String ALL_RECIPES = "All";
     /** Keeps today's meals fresh, also for Home Assistant, and moves the plan past midnight. */
     static final long PLAN_REFRESH_MS = 30 * 60_000L;
     /** Opening the panel reads the plan again when what it has is older than this. */
@@ -160,6 +163,11 @@ final class Cook implements Ui.Actions {
     private boolean recipesMore;
     private boolean recipesLoading;
     private int listGeneration;
+    /** The app's cookbooks as last read, all of them, and the key of the one the list is narrowed to, or empty for none. */
+    private List<RecipeSource.Cookbook> cookbooks = Collections.emptyList();
+    private String cookbook = "";
+    private boolean cookbooksLoading;
+    private int cookbookGeneration;
 
     private Recipe recipe;
     private String recipeName = "";
@@ -408,6 +416,10 @@ final class Cook implements Ui.Actions {
             chooseOn = null;
             recipes = new ArrayList<>();
             recipesPage = 0;
+            cookbooks = Collections.emptyList();
+            cookbook = "";
+            cookbookGeneration++;
+            cookbooksLoading = false;
             banner = null;
             planGeneration++;
             listGeneration++;
@@ -425,10 +437,17 @@ final class Cook implements Ui.Actions {
             }
             if (source != null) {
                 loadPlan();
+                // Read with the plan, so Home Assistant's Recipe filter is there before anyone opens the panel.
+                loadCookbooks();
                 if (shown) loadRecipes(1);
             }
         } else if (previous != null && previous.planDays != settings.planDays) {
             loadPlan();
+        }
+        // A cookbook whose chip the settings now leave out no longer narrows the list.
+        if (!cookbook.isEmpty() && !shown(cookbook)) {
+            cookbook = "";
+            if (shown) loadRecipes(1);
         }
         if (dockShown && previous != null && (!settings.dockCorner.equals(previous.dockCorner) || settings.dockOnTop != previous.dockOnTop)) showDock(OverlaySpec.NONE);
         if (recipe != null && previous != null && previous.splitSteps != settings.splitSteps) repage();
@@ -492,6 +511,15 @@ final class Cook implements Ui.Actions {
             else if (CLOSED.equals(option)) close();
             else throw new IllegalArgumentException("Unknown Cook Mode view option: " + option);
             publishState();
+        } else if (("select." + COOKBOOK).equals(event)) {
+            // Only the list changes, not the page, so a recipe being cooked stays where it is.
+            Object option = payload.get("option");
+            String key = null;
+            if (ALL_RECIPES.equals(option)) key = "";
+            else for (RecipeSource.Cookbook book : shelves(cookbooks, settings.cookbooks)) if (book.name.equals(option)) key = book.key;
+            if (key == null) throw new IllegalArgumentException("Unknown cookbook: " + option);
+            if (!key.equals(cookbook) || (key.isEmpty() && order != RecipeSource.Order.NAME)) narrow(key);
+            publishState();
         } else if ("overlay.closed".equals(event)) {
             if (MAIN.equals(payload.get("key"))) closed();
         } else if ("ks.screensaver.state".equals(event)) {
@@ -529,6 +557,7 @@ final class Cook implements Ui.Actions {
             // A read already on its way is waited for, not started over.
             if (!planLoading && (planReadAt < 0 || clock.millis() - planReadAt > PLAN_STALE_MS)) loadPlan();
             if (recipesPage == 0 && !recipesLoading) loadRecipes(1);
+            if (cookbooks.isEmpty() && !cookbooksLoading) loadCookbooks();
             retryResume();
             // The panel shows what it is loading as soon as it opens.
             changed();
@@ -642,12 +671,13 @@ final class Cook implements Ui.Actions {
         final int generation = ++listGeneration;
         final String text = query;
         final RecipeSource.Order sort = order;
+        final String book = cookbook;
         recipesLoading = true;
         background(() -> {
             RecipeSource.Page read = null;
             RecipeSource.SourceException problem = null;
             try {
-                read = current.recipes(text, sort, number);
+                read = book.isEmpty() ? current.recipes(text, sort, number) : current.recipes(text, book, sort, number);
             } catch (RecipeSource.SourceException failed) {
                 problem = failed;
             } catch (RuntimeException | Error bug) {
@@ -667,6 +697,12 @@ final class Cook implements Ui.Actions {
                     recipesPage = number;
                     recipesMore = read.more;
                     cleared(Trouble.LIST);
+                } else if (problem != null && problem.kind == RecipeSource.SourceException.Kind.NO_COOKBOOK && book.equals(cookbook)) {
+                    // Deleted or renamed in the app since its chips were read: all recipes again, and the chips as they are now.
+                    if (!statusError) status(problem.getMessage(), false);
+                    cookbook = "";
+                    loadCookbooks();
+                    loadRecipes(1);
                 } else {
                     failed(problem, Trouble.LIST);
                 }
@@ -674,6 +710,80 @@ final class Cook implements Ui.Actions {
             }
         });
         if (page == Model.Page.HOME) version++;
+    }
+
+    /**
+     * The app's cookbooks, for the chips above the recipes. They are a way in, not the list itself, so a read that fails
+     * keeps the chips there were and says so only on the plugin's page; the list's own read says what is wrong.
+     */
+    private void loadCookbooks() {
+        final RecipeSource current = source;
+        if (current == null) return;
+        final int generation = ++cookbookGeneration;
+        cookbooksLoading = true;
+        background(() -> {
+            List<RecipeSource.Cookbook> read = null;
+            String problem = null;
+            try {
+                read = current.cookbooks();
+            } catch (RecipeSource.SourceException failed) {
+                problem = failed.getMessage();
+            } catch (RuntimeException | Error bug) {
+                problem = unexpected(bug).getMessage();
+            }
+            synchronized (this) {
+                if (host == null || generation != cookbookGeneration) return;
+                cookbooksLoading = false;
+                if (read == null) {
+                    // Never over a message about what is really wrong.
+                    if (!statusError) status("Cook Mode could not read the cookbooks: " + problem, false);
+                    return;
+                }
+                cookbooks = Collections.unmodifiableList(new ArrayList<>(read));
+                if (!cookbook.isEmpty() && !shown(cookbook)) {
+                    cookbook = "";
+                    loadRecipes(1);
+                }
+                if (page == Model.Page.HOME) changed();
+                else publishState();
+            }
+        });
+    }
+
+    /** Whether the cookbook with this key has a chip. */
+    private boolean shown(String key) {
+        for (RecipeSource.Cookbook book : shelves(cookbooks, settings.cookbooks)) if (book.key.equals(key)) return true;
+        return false;
+    }
+
+    /**
+     * The cookbooks that get a chip: those the setting names, in its order, each by its whole name, letter case, accents
+     * and signs aside, else by a part of it, or all of them in the app's order when it names none.
+     */
+    static List<RecipeSource.Cookbook> shelves(List<RecipeSource.Cookbook> all, String wanted) {
+        if (wanted == null || wanted.trim().isEmpty()) return all;
+        List<RecipeSource.Cookbook> chosen = new ArrayList<>();
+        for (String name : wanted.split(",")) {
+            String key = Settings.slug(name);
+            if (key.isEmpty()) continue;
+            RecipeSource.Cookbook found = null;
+            for (RecipeSource.Cookbook book : all) {
+                if (!chosen.contains(book) && Settings.slug(book.name).equals(key)) {
+                    found = book;
+                    break;
+                }
+            }
+            if (found == null) {
+                for (RecipeSource.Cookbook book : all) {
+                    if (!chosen.contains(book) && ("_" + Settings.slug(book.name) + "_").contains("_" + key + "_")) {
+                        found = book;
+                        break;
+                    }
+                }
+            }
+            if (found != null) chosen.add(found);
+        }
+        return chosen;
     }
 
     /**
@@ -837,8 +947,25 @@ final class Cook implements Ui.Actions {
     }
 
     @Override public synchronized void showOrder(RecipeSource.Order next) {
-        if (host == null || next == order) return;
+        if (host == null || (next == order && cookbook.isEmpty())) return;
         order = next;
+        cookbook = "";
+        loadRecipes(1);
+        changed();
+    }
+
+    /** A cookbook's recipes are by name, as Mealie's sidebar lists them. Its chip tapped again shows all recipes. */
+    @Override public synchronized void showCookbook(String key) {
+        if (host == null) return;
+        String next = key == null || key.equals(cookbook) ? "" : key;
+        if (!next.isEmpty() && !shown(next)) return;
+        narrow(next);
+    }
+
+    private void narrow(String key) {
+        cookbook = key;
+        order = RecipeSource.Order.NAME;
+        clearBanner();
         loadRecipes(1);
         changed();
     }
@@ -856,6 +983,7 @@ final class Cook implements Ui.Actions {
         if (page == Model.Page.RECIPE && recipe == null && !recipeId.isEmpty()) loadRecipe();
         else {
             loadPlan();
+            loadCookbooks();
             loadRecipes(1);
             retryResume();
         }
@@ -866,7 +994,8 @@ final class Cook implements Ui.Actions {
     @Override public synchronized void openPlanned(RecipeSource.Planned meal) {
         if (host == null) return;
         if (meal.recipeId == null) {
-            // A note such as "leftovers" has no recipe. Its title is the best guess at one.
+            // A note such as "leftovers" has no recipe. Its title is the best guess at one, in all of them.
+            cookbook = "";
             search(meal.title);
             return;
         }
@@ -1996,7 +2125,7 @@ final class Cook implements Ui.Actions {
             }
         }
         return new Model(page, version, strings, settings.textSize, settings.textMost, homeOnly && page != Model.Page.HOME ? null : banner, confirmText, confirmLabel, strings.date(today), settings.configured(), days, planLoading,
-            query, order, Collections.unmodifiableList(new ArrayList<>(recipes)), recipesLoading, recipesMore,
+            query, order, Collections.unmodifiableList(new ArrayList<>(recipes)), recipesLoading, recipesMore, shelves(cookbooks, settings.cookbooks), cookbook,
             recipe, recipeName, recipeImage, recipeLoading, servings, factor, copyChecked(),
             recipe == null ? Collections.<Recipe.Ingredient>emptyList() : recipe.ingredients(), resumeAt, pageNumber, pages.size(), stepTitle, runs, ownTimer,
             stepIngredients, peek(pageIndex - 1), peek(pageIndex + 1), readyAround, settings.voice != Settings.Voice.OFF, settings.swipeSteps, fixedNote, canLog, logged,
@@ -2037,6 +2166,18 @@ final class Cook implements Ui.Actions {
     private void publishState() {
         if (host == null) return;
         if (differs("view", shown ? OPEN : CLOSED)) host.publishSelect(VIEW, "Cook Mode view", new String[] {CLOSED, OPEN}, shown ? OPEN : CLOSED);
+        // With cookbooks, Home Assistant can narrow the recipes too, as the chips do: Dinner on the dining tablet at six.
+        List<RecipeSource.Cookbook> books = shelves(cookbooks, settings.cookbooks);
+        if (!books.isEmpty()) {
+            String[] options = new String[books.size() + 1];
+            options[0] = ALL_RECIPES;
+            String chosen = ALL_RECIPES;
+            for (int i = 0; i < books.size(); i++) {
+                options[i + 1] = books.get(i).name;
+                if (books.get(i).key.equals(cookbook)) chosen = books.get(i).name;
+            }
+            if (differs(COOKBOOK, String.join("\n", options) + "\n" + chosen)) host.publishSelect(COOKBOOK, "Recipe filter", options, chosen);
+        }
         // A recipe on its way to replace the one being cooked may not come, so that one still counts until it does.
         if (stash == null && waitingAside == null) publishSession();
         boolean ringing = timers.ringing();

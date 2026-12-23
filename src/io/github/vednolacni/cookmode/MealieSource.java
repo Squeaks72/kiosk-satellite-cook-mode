@@ -266,10 +266,28 @@ final class MealieSource implements RecipeSource {
 
     @Override
     public Page recipes(String query, Order order, int page) throws SourceException {
+        return recipes(query, "", order, page);
+    }
+
+    /** A cookbook is Mealie's own filter, by its slug, and goes with the words searched for as its sidebar's does. */
+    @Override
+    public Page recipes(String query, String cookbook, Order order, int page) throws SourceException {
         StringBuilder path = new StringBuilder("/api/recipes?page=").append(Math.max(1, page)).append("&perPage=").append(PAGE_SIZE);
         String text = query == null ? "" : query.trim();
         // Mealie folds accents and case, so ricet finds Ričet.
         if (!text.isEmpty()) path.append("&search=").append(encode(text));
+        String book = cookbook == null ? "" : cookbook.trim();
+        if (!book.isEmpty()) path.append("&cookbook=").append(encode(book));
+        try {
+            return recipes(path, order, page);
+        } catch (SourceException missing) {
+            // Mealie's own words for a cookbook deleted or renamed since its chips were read. Anything else is what it says.
+            if (book.isEmpty() || missing.kind != SourceException.Kind.NOT_API || !missing.getMessage().contains("cookbook not found")) throw missing;
+            throw new SourceException(SourceException.Kind.NO_COOKBOOK, "Mealie has no cookbook " + book + " any more.", missing);
+        }
+    }
+
+    private Page recipes(StringBuilder path, Order order, int page) throws SourceException {
         Object body;
         if (order == Order.RECENT) {
             // What the household made last, and what it never made after that, asked for the way this server takes it.
@@ -295,6 +313,26 @@ final class MealieSource implements RecipeSource {
         boolean more = !Json.text(answer.get("next")).isEmpty() || number < Json.integer(answer.get("total_pages"), 0);
         int total = (int) Json.integer(answer.get("total"), items.size());
         return new Page(items, more, total);
+    }
+
+    /**
+     * The household's cookbooks, in the order of Mealie's sidebar, which is their position, by name where two share one.
+     * One with no slug cannot be asked for, and is left out.
+     */
+    @Override
+    public List<Cookbook> cookbooks() throws SourceException {
+        List<Map<String, Object>> found = new ArrayList<>();
+        for (Object entry : Json.list(Json.object(call("GET", "/api/households/cookbooks?page=1&perPage=-1", null, true, false)).get("items"))) {
+            Map<String, Object> one = Json.object(entry);
+            if (!Json.text(one.get("slug")).trim().isEmpty() && !Json.text(one.get("name")).trim().isEmpty()) found.add(one);
+        }
+        Collections.sort(found, (a, b) -> {
+            int place = Long.compare(Json.integer(a.get("position"), Long.MAX_VALUE), Json.integer(b.get("position"), Long.MAX_VALUE));
+            return place != 0 ? place : Json.text(a.get("name")).trim().compareToIgnoreCase(Json.text(b.get("name")).trim());
+        });
+        List<Cookbook> books = new ArrayList<>();
+        for (Map<String, Object> one : found) books.add(new Cookbook(Json.text(one.get("slug")).trim(), Json.text(one.get("name")).trim()));
+        return books;
     }
 
     /** Mealie's refusal of a field to order by, which it says is an invalid order_by statement. Any other trouble is no such refusal. */

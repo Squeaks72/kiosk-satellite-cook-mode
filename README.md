@@ -25,6 +25,7 @@ Tandoor Recipes, Norish and Mealie are supported. KitchenOwl and Grocy fit the s
 - **Read aloud.** The tablet's own voice, or Home Assistant's through the kiosk's announcements, which is how a kiosk gets a Slovenian voice, with no card over the step. Each step can read itself.
 - **A screen that stays on.** The screensaver holds back while a recipe is up, until nobody has touched the tablet for as long as you choose, so a forgotten recipe does not keep it on all night.
 - **Hands-free.** Next step, Previous step, Read step, Start the step's timer, One more minute and Stop the alarm are plugin actions for claps, corner taps and Show fingers. A ringing timer takes the first such command and only goes quiet, so a false clap cannot wipe what ended. The next one clears it. One more minute is the exception: it starts the timer again for a minute.
+- **Cookbook filters.** With Mealie, a chip for each of its cookbooks follows **All** and **Recent** above the recipes, in the order of Mealie's sidebar, in a row that scrolls sideways when there are many. One tap shows only that cookbook's recipes, with any words searched for, and a second tap, or **All**, shows all of them again. **Cookbook filters** in the settings picks which get a chip, and in what order, and Home Assistant can choose one with the **Recipe filter** select. Tandoor and Norish show none.
 - **Shopping list.** With Mealie, **Add to shopping list** under a recipe's ingredients, and in the ingredients beside a step, puts the recipe on a Mealie shopping list at the servings chosen. Mealie scales, merges and labels the items itself, as its own recipe page does, and the button then says how many of the list's items come from the recipe. A second tap right after does nothing, and later it asks before adding the recipe again. Tandoor and Norish show no such button.
 - **Finish.** After the last step it can add the meal to Tandoor's cook log, or make today the recipe's last made day in Mealie. Norish keeps none.
 - **It remembers.** Closing the panel keeps your place. Opening it again returns to the same step, until you end cooking. Closing the last page ends cooking, because the meal is ready. The step also survives a restart of the kiosk, unless it stays off for about 12 hours. The timers survive however long it stays off. A timer that ended less than half an hour ago rings when the kiosk comes back, and the plugin's page mentions an older one.
@@ -75,6 +76,7 @@ Each [release](https://github.com/vednolacni/kiosk-satellite-cook-mode/releases/
 | | Test connection | Checks both, and says which app answered and how many recipes it has. |
 | Meal plan | Show the meal plan | Turn off if you do not plan meals: the first page then gives its whole width to the recipes and the search, and a recipe being cooked keeps its card above them. The plan is still read, for the **Today's meals** sensor and **Cook today's meal**. |
 | | Days of the meal plan | Today and the days after it, 1 to 14. Norish shares only this week and this month, so with it the plan ends at the later of the two, and the first page says so. |
+| | Cookbook filters | Mealie only. The cookbooks that get a chip above the recipes, by name, separated by commas, in the order to show them, such as `Breakfast, Dinner, Desserts`. Letter case and accents do not matter, and a whole word of a name is enough. Empty shows all of them, in the order of Mealie's sidebar. |
 | Cooking | Size of a step's text | Normal, Large or Extra large. Short steps grow and long ones shrink within it. |
 | | Split long steps | Shows each paragraph of a long step as a step of its own. |
 | | Swipe to change steps | Turn off if a splashing hand keeps changing the step. |
@@ -185,6 +187,7 @@ With ESPHome entities on, the plugin adds:
 | Entity | Shows |
 | --- | --- |
 | Select **Cook Mode view** | `Open` or `Closed`, and changing it opens or closes the panel. |
+| Select **Recipe filter** | With Mealie cookbooks only: `All` or the name of a cookbook with a chip. Changing it narrows the recipes as the chip does, without leaving the page that is up. |
 | Binary sensors **Cooking**, **Timer ringing** | Whether someone is cooking, and whether an alarm is on show. |
 | Sensor **Timers** | How many timers exist. |
 | Text sensors **Recipe**, **Step**, **Next timer**, **Next timer ends**, **Today's meals** | The recipe and step being cooked, the next timer with the time it ends, the same as a timestamp for a countdown, and today's meals. |

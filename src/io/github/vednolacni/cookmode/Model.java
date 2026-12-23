@@ -48,6 +48,9 @@ final class Model {
     final List<RecipeSource.Summary> recipes;
     final boolean recipesLoading;
     final boolean recipesMore;
+    /** The cookbooks that have a chip above the recipes, mostly none, and the key of the one chosen, or empty for all. */
+    final List<RecipeSource.Cookbook> cookbooks;
+    final String cookbook;
 
     // Recipe, step and finish.
     /** The recipe, or null while it loads, with name and image from the list it was opened from. */
@@ -94,7 +97,7 @@ final class Model {
     final String shopText;
 
     Model(Page page, long pageVersion, Strings strings, int textSize, int textMost, String banner, String confirm, String confirmLabel, String date, boolean configured, List<Day> days, boolean planLoading,
-          String query, RecipeSource.Order order, List<RecipeSource.Summary> recipes, boolean recipesLoading, boolean recipesMore,
+          String query, RecipeSource.Order order, List<RecipeSource.Summary> recipes, boolean recipesLoading, boolean recipesMore, List<RecipeSource.Cookbook> cookbooks, String cookbook,
           Recipe recipe, String recipeName, String recipeImage, boolean recipeLoading, double servings, double factor, Set<Recipe.Ingredient> checked,
           List<Recipe.Ingredient> ingredients, int resumeAt, int pageNumber, int pageCount, String stepTitle, List<StepText.Run> runs, StepText.Run ownTimer,
           List<Recipe.Ingredient> stepIngredients, String previousPeek, String nextPeek, String readyAround, boolean canRead, boolean swipes, String fixedNote, boolean canLogCooked, boolean logged,
@@ -119,6 +122,8 @@ final class Model {
         this.recipes = recipes;
         this.recipesLoading = recipesLoading;
         this.recipesMore = recipesMore;
+        this.cookbooks = cookbooks;
+        this.cookbook = cookbook;
         this.recipe = recipe;
         this.recipeName = recipeName;
         this.recipeImage = recipeImage;

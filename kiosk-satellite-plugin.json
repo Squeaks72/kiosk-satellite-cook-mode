@@ -73,6 +73,18 @@
       "description": "Today and the days after it. Meals planned today come first, one tap from cooking. Norish shares only this week and this month, so with it the plan ends at the later of the two."
     },
     {
+      "key": "cookbooks",
+      "type": "string",
+      "title": "Cookbook filters",
+      "default": "",
+      "group": "Meal plan",
+      "visibleWhen": {
+        "key": "recipeApp",
+        "equals": "Mealie"
+      },
+      "description": "Mealie's cookbooks that get a chip above the recipes, one tap to show only theirs, with the words searched for. Their names, separated by commas, in the order to show them, such as Breakfast, Dinner, Desserts; letter case and accents do not matter, and a whole word of a name is enough. Empty shows all of them, in the order of Mealie's sidebar."
+    },
+    {
       "key": "textSize",
       "type": "select",
       "title": "Size of a step's text",

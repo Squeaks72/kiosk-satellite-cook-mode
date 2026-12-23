@@ -89,6 +89,7 @@ public final class MealieTest {
             stepPictures();
             cooked();
             shopping();
+            cookbooks();
             failures();
         } finally {
             for (HttpServer server : running) server.stop(0);
@@ -514,6 +515,39 @@ public final class MealieTest {
         assert kind(() -> new TandoorSource("http://h", "t", new Http()).addToShoppingList("7", 1, "")) == RecipeSource.SourceException.Kind.UNSUPPORTED;
     }
 
+    static void cookbooks() throws Exception {
+        // The household's cookbooks in the order of Mealie's sidebar, which is their position, then by name, and one without a slug left out.
+        MealieSource mealie = source("v3.31");
+        requests.clear();
+        List<String> names = new ArrayList<>();
+        for (RecipeSource.Cookbook book : mealie.cookbooks()) names.add(book.key + " " + book.name);
+        assert requests.equals(Collections.singletonList("v3.31 GET /api/households/cookbooks?page=1&perPage=-1 token ")) : requests;
+        assert names.equals(Arrays.asList("zajtrk Zajtrk & malica", "enolonciniki Enolončnice", "kosilo Kosilo", "sladice Sladice")) : names;
+        assert new TandoorSource("http://h", "t", new Http()).cookbooks().isEmpty();
+
+        // A cookbook narrows the list the way Mealie's sidebar does, by its slug, also with words searched for and by recent.
+        requests.clear();
+        RecipeSource.Page stews = mealie.recipes("", "enolonciniki", RecipeSource.Order.NAME, 1);
+        assert last().equals("v3.31 GET /api/recipes?page=1&perPage=24&cookbook=enolonciniki&orderBy=name&orderDirection=asc token ") : last();
+        List<String> found = new ArrayList<>();
+        for (RecipeSource.Summary item : stews.items) found.add(item.name);
+        assert found.equals(Arrays.asList("Golaž", "Ričet")) && !stews.more && stews.total == 2 : found;
+        RecipeSource.Page both = mealie.recipes(" ričet ", "enolonciniki", RecipeSource.Order.NAME, 1);
+        assert last().equals("v3.31 GET /api/recipes?page=1&perPage=24&search=ri%C4%8Det&cookbook=enolonciniki&orderBy=name&orderDirection=asc token ") : last();
+        assert both.items.size() == 1 && RICET.equals(both.items.get(0).id);
+        assert mealie.recipes("", "enolonciniki", RecipeSource.Order.RECENT, 1).items.get(0).id.equals(GOLAZ);
+        assert last().equals("v3.31 GET /api/recipes?page=1&perPage=24&cookbook=enolonciniki&orderBy=lastMade&orderDirection=desc&orderByNullPosition=last token ") : last();
+        // A slug is sent as a value, never as more of the address. No cookbook is all of them, as before.
+        mealie.recipes("", "a&b=c", RecipeSource.Order.NAME, 1);
+        assert last().contains("&cookbook=a%26b%3Dc&") : last();
+        assert mealie.recipes("", " ", RecipeSource.Order.NAME, 1).total == 30 && last().equals("v3.31 GET /api/recipes?page=1&perPage=24&orderBy=name&orderDirection=asc token ");
+
+        // One deleted since its chip was read is said as such. Another 404 is not.
+        RecipeSource.SourceException gone = failure(() -> source("v3.31").recipes("", "izbrisana", RecipeSource.Order.NAME, 1));
+        assert gone.kind == RecipeSource.SourceException.Kind.NO_COOKBOOK && gone.getMessage().equals("Mealie has no cookbook izbrisana any more.") : gone.getMessage();
+        assert kind(() -> source("proxy").recipes("", "izbrisana", RecipeSource.Order.NAME, 1)) != RecipeSource.SourceException.Kind.NO_COOKBOOK;
+    }
+
     static void cooked() throws Exception {
         // Last made only moves on: the household's day is older, so today goes. The slug is read by the id each time,
         // since a rename changes it, and the write goes with the method itself.
@@ -738,6 +772,18 @@ public final class MealieTest {
             send(exchange, 200, Json.write(recipe(flavor, slug, v331, v2)));
             return;
         }
+        if ("GET".equals(method) && path.equals("/api/households/cookbooks")) {
+            if (!"-1".equals(params.get("perPage"))) wrong.add("Cookbooks in pages");
+            // Not in their order, as nothing says Mealie sends them in it.
+            List<Object> books = new ArrayList<>();
+            books.add(map("id", "c3", "name", "Sladice", "slug", "sladice", "position", 4, "public", false));
+            books.add(map("id", "c1", "name", "Zajtrk & malica", "slug", "zajtrk", "position", 1, "public", false));
+            books.add(map("id", "c5", "name", "Brez naslova", "slug", "", "position", 2, "public", false));
+            books.add(map("id", "c4", "name", "Enolončnice", "slug", "enolonciniki", "position", 3, "public", false));
+            books.add(map("id", "c2", "name", "Kosilo", "slug", "kosilo", "position", 3, "public", false));
+            send(exchange, 200, Json.write(map("page", 1, "per_page", -1, "total", books.size(), "total_pages", 1, "items", books)));
+            return;
+        }
         if ("GET".equals(method) && path.equals("/api/households/shopping/lists")) {
             if (!"-1".equals(params.get("perPage"))) wrong.add("Shopping lists in pages");
             List<Object> lists = new ArrayList<>();
@@ -825,6 +871,17 @@ public final class MealieTest {
      */
     static void recipeList(String flavor, HttpExchange exchange, Map<String, String> params, boolean v331, boolean v2, boolean before25) throws IOException {
         List<Map<String, Object>> items = new ArrayList<>(all(flavor, v331, v2));
+        // Mealie finds a cookbook by its slug or id, and says so when it has none.
+        String cookbook = params.get("cookbook");
+        if (cookbook != null) {
+            if (!cookbook.equals("enolonciniki") && !cookbook.equals("a&b=c")) {
+                send(exchange, 404, "{\"detail\":\"cookbook not found\"}");
+                return;
+            }
+            List<Map<String, Object>> shelf = new ArrayList<>();
+            for (Map<String, Object> recipe : items) if (GOLAZ.equals(recipe.get("id")) || RICET.equals(recipe.get("id"))) shelf.add(recipe);
+            items = shelf;
+        }
         String search = params.get("search");
         if (search != null) {
             List<Map<String, Object>> found = new ArrayList<>();

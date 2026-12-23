@@ -21,9 +21,9 @@ interface RecipeSource {
 
         /**
          * LIMIT: the app has had too many requests with this key for now, and the source sends none until it may. NO_LIST:
-         * the app has no shopping list by the name asked for.
+         * the app has no shopping list by the name asked for. NO_COOKBOOK: the cookbook the list was narrowed to is gone.
          */
-        enum Kind { AUTH, READ_ONLY, HOST, NOT_API, NOT_FOUND, PRIVATE, NETWORK, LOCAL_NAME, TLS, SERVER, PARSE, UNSUPPORTED, LIMIT, NO_LIST }
+        enum Kind { AUTH, READ_ONLY, HOST, NOT_API, NOT_FOUND, PRIVATE, NETWORK, LOCAL_NAME, TLS, SERVER, PARSE, UNSUPPORTED, LIMIT, NO_LIST, NO_COOKBOOK }
 
         final Kind kind;
         /**
@@ -143,6 +143,30 @@ interface RecipeSource {
         }
     }
 
+    /**
+     * A shelf of the app's recipes the list can be narrowed to, such as a Mealie cookbook: the key the app finds it by and
+     * the name it shows. By value, so a list read again that says the same leaves the chips alone.
+     */
+    final class Cookbook {
+        final String key;
+        final String name;
+
+        Cookbook(String key, String name) {
+            this.key = key;
+            this.name = name;
+        }
+
+        @Override public boolean equals(Object other) {
+            if (!(other instanceof Cookbook)) return false;
+            Cookbook book = (Cookbook) other;
+            return Objects.equals(key, book.key) && Objects.equals(name, book.name);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(key, name);
+        }
+    }
+
     /** What adding a recipe to a shopping list did: the list's own name, and how many of its open items now come from the recipe. */
     final class Added {
         final String list;
@@ -192,6 +216,19 @@ interface RecipeSource {
 
     /** Recipes matching query, or all recipes when it is empty. page counts from 1. */
     Page recipes(String query, Order order, int page) throws SourceException;
+
+    /**
+     * Recipes matching query in the cookbook keyed cookbook, or in all of them when it is empty. Only an app with
+     * cookbooks has any other answer than recipes(query, order, page).
+     */
+    default Page recipes(String query, String cookbook, Order order, int page) throws SourceException {
+        return recipes(query, order, page);
+    }
+
+    /** The app's cookbooks the list can be narrowed to, in the app's own order. Most apps have none the plugin shows. */
+    default List<Cookbook> cookbooks() throws SourceException {
+        return Collections.emptyList();
+    }
 
     Recipe recipe(String id) throws SourceException;
 
